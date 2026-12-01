@@ -95,7 +95,8 @@ tool_class_check <- function(class, name = "") {
 # R/room-media.R, R/room-consult.R and R/delegation-bot.R. turn() queues
 # edit_context (R/context-edit.R) before the gate, so its class is never
 # read there.
-.session_tool_classes <- c(send_room_file = "write", ask_room = "continue",
+.session_tool_classes <- c(vault_search = "read", vault_read = "read", vault_write = "write",
+                           send_room_file = "write", ask_room = "continue",
                            delegate_to = "continue", edit_context = "control")
 
 # A tool's entry: the session's table's (R/tool-table.R) where it has
@@ -281,6 +282,8 @@ check_unbound_room <- function(call) {
     }
     tool <- call$tool %||% ""
     op <- call_class(call)
+    if (identical(tool, "vault_write") && identical(call$channel, "matrix") &&
+        isTRUE(call$context$instance_vault)) return(NULL)
     if (!identical(.mode_verdicts$unbound[[op]], "deny") ||
         (identical(op, "control") && tool %in% .unbound_control)) {
         return(NULL)
@@ -400,6 +403,8 @@ default_policy <- function(call) {
     channel <- call$channel %||% "cli"
 
     approval <- .mode_verdicts$default[[op]]
+    if (identical(call$tool, "vault_write") && identical(channel, "matrix") &&
+        isTRUE(call$context$instance_vault)) approval <- "allow"
     if (identical(data_class, "personal") && op %in% c("write", "exec") &&
         identical(channel, "matrix")) {
         approval <- "deny"

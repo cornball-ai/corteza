@@ -9,7 +9,14 @@
 # and nothing is filed, a thread reply starts from the thread's own
 # history, and every message is the bot's to answer.
 
-BOT_HOOK_NAMES <- c("on_clear", "thread_context", "on_message", "on_archive")
+BOT_HOOK_NAMES <- c("on_clear", "thread_context", "on_message", "on_archive", "instance_vault")
+
+#' Host callbacks supported by the Matrix bot
+#' @return Character vector of callback names accepted in the bot's hooks list.
+#' @examples
+#' bot_hook_names()
+#' @export
+bot_hook_names <- function() BOT_HOOK_NAMES
 
 # Validate the host's hook list once, at init, so a misspelled slot is
 # an error at startup rather than a hook that silently never fires.

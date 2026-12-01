@@ -1,3 +1,14 @@
+# corteza 0.8.1.1
+
+* Matrix bots can advertise their model choices and change the reply
+  model independently of the worker model in a room.
+* Hosts can register a private instance vault for an operator. Tools
+  check the room audience before searching notes, reading a source,
+  creating a wiki page or revising the version the operator read.
+* Bots with a configured image service can clarify a thumbnail request,
+  return a PNG in the room and use it in the next turn. The bot
+  reconstructs the request and result from room history after a restart.
+
 # corteza 0.8.1
 
 Resubmission after the archival of 0.8.0, batching the 0.8.0.1 to

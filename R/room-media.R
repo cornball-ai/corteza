@@ -76,5 +76,7 @@
         bot_transcript_add(session, id, "assistant", paste("[Sent file]", basename(path)))
     }
     .context_room_snapshot(session)
-    ok(paste("Sent", basename(path), "to this conversation. Event:", paste(ids, collapse = ", ")))
+    result <- ok(paste("Sent", basename(path), "to this conversation. Event:", paste(ids, collapse = ", ")))
+    attr(result, "room_event_ids") <- ids
+    result
 }

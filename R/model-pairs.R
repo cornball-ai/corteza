@@ -7,7 +7,7 @@
 }
 
 .remember_model_pair <- function(session) {
-    if (!isTRUE(session$talker) ||
+    if (!isTRUE(session$talker) || isTRUE(session$room_reply_override) ||
         !identical(session$provider, session$doer_provider)) {
         return(invisible(NULL))
     }

@@ -47,6 +47,8 @@ corteza_commands <- function() {
                           acp = TRUE),
                  .command("model", "List the models, or switch to one",
                           "[name [provider] | N]", room = TRUE, talker = "both"),
+                 .command("image", "Generate an image in this conversation",
+                          "Describe the image", terminal = FALSE, room = TRUE, talker = "talker"),
                  .command("effort", "Show or set the reasoning effort",
                           "[level | default]", room = TRUE, talker = "doer"),
                  .command("provider", "Switch provider", "<name>", talker = "both"),

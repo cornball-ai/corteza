@@ -391,6 +391,7 @@
 }
 
 .context_edit_tools <- function(tools, session) {
+    if (!is.null(session$room_vault)) return(tools)
     tools <- Filter(function(t) !identical(t$name, "edit_context"), tools)
     if (.context_edit_enabled(session)) {
         c(tools, list(.context_edit_schema(.context_edit_archives(session))))
@@ -400,6 +401,7 @@
 }
 
 .context_edit_system <- function(system, session) {
+    if (!is.null(session$room_vault)) return(system)
     if (!.context_edit_enabled(session)) {
         return(system)
     }

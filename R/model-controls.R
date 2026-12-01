@@ -26,6 +26,7 @@
     .remember_model_pair(session)
     pair <- .model_pair(session, provider, model)
     .apply_model_pair(session, pair)
+    session$room_reply_override <- NULL
     .remember_model_pair(session)
     invisible(session)
 }
@@ -44,13 +45,21 @@
         return(paste(c(paste(set, "Effective on the next reply and the next job."),
                        .context_management_notice(session)), collapse = "\n"))
     }
+    if (!identical(work$provider, session$provider)) {
+        return(paste(c(set, sprintf("Replies: %s (%s). Next job: %s (%s).",
+            .sanitize_inline(bot_session_model(session) %||% "", max_chars = 80L),
+            .sanitize_inline(session$provider, max_chars = 40L),
+            .sanitize_inline(work$model %||% "", max_chars = 80L),
+            .sanitize_inline(work$provider, max_chars = 40L)),
+            .context_management_notice(session)), collapse = "\n"))
+    }
     paste(c(set, sprintf("Replies: %s. Next job: %s. Both use %s.",
         .sanitize_inline(bot_session_model(session) %||% "", max_chars = 80L),
         .sanitize_inline(work$model %||% "", max_chars = 80L), work$provider),
         .context_management_notice(session)), collapse = "\n")
 }
 
-.model_menu_entries <- function(session, cfg = NULL) {
+.model_menu_entries <- function(session, cfg = NULL, discover = TRUE) {
     cfg <- cfg %||% session$config %||% list()
     work <- .session_work_model(session)
     provider <- work$provider %||% cfg$provider %||% "anthropic"
@@ -74,9 +83,11 @@
         add(entry$model, entry$provider)
     }
     for (p in names(cfg$model_pairs)) {
-        pair <- tryCatch(.model_pair(session, p), error = function(e) NULL)
-        if (!is.null(pair)) add(pair$doer$model, pair$provider)
+        role <- tryCatch(.model_pair_role(cfg$model_pairs[[p]]$doer,
+                                         default_provider_model(p)), error = function(e) NULL)
+        if (!is.null(role)) add(role$model, p)
     }
+    if (!discover) return(entries)
     note <- NULL
     catalog <- tryCatch(.model_discover(provider,
                                         base_url = if (identical(provider, "openai_compatible")) session$base_url %||% cfg$base_url), error = function(e) {

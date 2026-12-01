@@ -855,6 +855,12 @@ bot_parse_model_command <- function(body) {
     if (!nzchar(cmd)) {
         return(NULL)
     }
+    if (grepl("^/*model\\s+--reply(?:\\s|$)", cmd, perl = TRUE, ignore.case = TRUE)) {
+        args <- strsplit(cmd, "\\s+", perl = TRUE)[[1L]][-(1:2)]
+        return(list(role = "reply", model = args[1L], provider = args[2L],
+                    query_only = !length(args), invalid = length(args) > 2L ||
+                        (length(args) == 1L && !identical(args[1L], "default"))))
+    }
     m <- regmatches(cmd,
                     regexec("^/*model(?:\\s+(\\S+)(?:\\s+(\\S+))?)?\\s*$", cmd,
                             perl = TRUE, ignore.case = TRUE))[[1]]
@@ -989,6 +995,10 @@ bot_render_model_menu <- function(entries, session) {
 # injectable for tests; NULL assembles the menu from cfg + live Ollama.
 bot_apply_model_command <- function(session, cmd, cfg = NULL,
                                     available = NULL) {
+    if (identical(cmd$role, "reply")) {
+        return(tryCatch(bot_reply_model_command(session, cmd, cfg),
+                        error = function(e) paste("Reply model unchanged:", conditionMessage(e))))
+    }
     apply <- function(model, provider = NULL) {
         tryCatch({
             .set_work_model(session, model, provider)
@@ -1002,7 +1012,12 @@ bot_apply_model_command <- function(session, cmd, cfg = NULL,
             available <- .model_menu_entries(session, cfg)
         }
         session$model_menu <- available
-        return(.model_menu_text(available, session))
+        return(paste(.model_menu_text(available, session), "Room default: /model default",
+                     "Replies: /model --reply <name> <provider> or /model --reply default", sep = "\n"))
+    }
+    if (identical(cmd$model, "default") && is.na(cmd$provider)) {
+        return(tryCatch(bot_restore_model(session),
+                        error = function(e) paste("Model unchanged:", conditionMessage(e))))
     }
     if (grepl("^[0-9]+$", cmd$model)) {
         if (is.null(available)) {
@@ -1767,6 +1782,12 @@ bot_reaction_approval <- function(cfg, call, decision, room_id = cfg$room_id,
         return(FALSE)
     }
 
+    audience_ok <- function() {
+        if (!isTRUE(call$context$instance_vault)) return(TRUE)
+        owner <- .room_vault_owner(chat, room_id, cfg, cfg$user_id)
+        !is.null(owner) && identical(owner, call$context$vault_owner)
+    }
+    if (!audience_ok()) return(FALSE)
     local_reason <- .approval_remote_problem(call, decision, .secret_values(cfg))
     if (!is.null(local_reason)) {
         bot_reply_send(chat, room_id, local_reason)
@@ -1805,6 +1826,7 @@ bot_reaction_approval <- function(cfg, call, decision, room_id = cfg$room_id,
     since <- base$cursor
 
     msg <- bot_approval_prompt(call, decision, timeout_sec)
+    if (!audience_ok()) return(FALSE)
     eid <- tryCatch(bot_event_id(.audit_delivery(room_id, msg,
                 chat.api::chat_send(chat, room_id, msg), ref = call$audit)),
                     error = function(e) NULL)
@@ -2019,6 +2041,7 @@ bot_new_session <- function(cfg, system = NULL, model = NULL,
                        verbose = FALSE
     )
     s$room_id <- room_id
+    s$room_vault_used <- !is.null(room_id) && .room_vault_private(cfg, room_id)
     s$cwd <- room_cwd
     # A room with no directory reads and talks only (WP10): policy()
     # refuses the rest (check_unbound_room()).
@@ -2192,6 +2215,12 @@ bot_get_or_create_session <- function(registry, key, cfg, system = NULL,
         s$default_provider <- s$provider
     }
     .delegation_bind(s, cfg)
+    s$room_model_default <- bot_model_snapshot(s)
+    # A configured split across providers also needs independent replies
+    # before this room has received its first model command.
+    if (isTRUE(s$talker) && !identical(s$doer_provider, s$provider)) {
+        s$room_reply_override <- TRUE
+    }
     assign(key, s, envir = registry)
     s
 }
@@ -2336,7 +2365,9 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
     # pick up their timeline.
     invites <- bot_allowed_invites(res$invites, bot_operators(cfg))
     if (length(invites)) {
-        bot_accept_invites(chat_now(), invites)
+        joined <- bot_accept_invites(chat_now(), invites)
+        bot_prime_model_rooms(chat, sessions, cfg, joined, system, model, provider,
+                              tools_filter)
     }
 
     if (first_run) {
@@ -2375,6 +2406,7 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
     bots <- bot_known_bots(cfg, self_id)
     for (i in seq_along(msgs)) {
         m <- msgs[[i]]
+        if (!.room_vault_admit(cfg, chat_now(), m$channel, self_id, m$sender)) next
         if (tryCatch(.delegation_route(m, cfg, chat, sessions), error = function(e) {
             message("delegation input: ", conditionMessage(e))
             !is.null(.delegation_parse(m$body))
@@ -2398,6 +2430,9 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
         session <- bot_get_or_create_session(sessions, skey, cfg,
             system = system, model = model, provider = provider,
             tools_filter = tools_filter, room_id = m$channel)
+        if (is.null(m$thread) && !isTRUE(session$model_advertised)) {
+            bot_publish_model(chat, m$channel, session, cfg, self_id)
+        }
         .delegation_bind(session, cfg)
         # The host's first refusal (on_message, R/hooks.R), on the
         # transport's own message: ahead of everything below, behind
@@ -2635,9 +2670,38 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
             next
         }
 
+        image_prompt <- bot_parse_image_command(m$body)
+        pending <- session$image_pending
+        if (is.null(image_prompt) && is.list(cfg$image_generation) &&
+            isTRUE(cfg$image_generation$enabled) && is.null(m$thread) &&
+            !startsWith(trimws(m$body), "/") &&
+            (.room_image_intent(m$body) || (!is.null(pending) &&
+             identical(pending$sender, m$sender) && identical(pending$room, m$channel) &&
+             !endsWith(trimws(m$body), "?"))) &&
+            .room_image_available(chat_now(), m$channel, cfg, self_id, m$sender)) image_prompt <- m$body
+        if (!is.null(image_prompt)) {
+            session$history <- c(session$history, list(list(role = "user", content = m$body)))
+            ack <- .room_image_command(session, chat_now(), cfg, self_id, m, image_prompt)
+            if (!is.null(ack)) {
+                id <- tryCatch(bot_reply_send(chat_now(), m$channel, ack, thread = m$thread),
+                               error = function(e) NULL)
+                if (!is.null(id)) {
+                    session$seen_event_ids <- bot_remember_event(session$seen_event_ids, id)
+                    bot_transcript_add(session, id, "assistant", ack)
+                    session$history <- c(session$history, list(list(role = "assistant", content = ack)))
+                }
+            }
+            .context_room_snapshot(session)
+            replied <- replied + 1L
+            next
+        }
+
         model_cmd <- bot_parse_model_command(m$body)
         if (!is.null(model_cmd)) {
             ack <- bot_apply_model_command(session, model_cmd, cfg = cfg)
+            if (is.null(m$thread)) {
+                bot_publish_model(chat, m$channel, session, cfg, self_id, force = TRUE)
+            }
             if (!isTRUE(model_cmd$query_only)) {
                 cfg <- bot_update_displayname(cfg, session, chat = chat)
             }
@@ -2679,11 +2743,14 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
                         record <- bot_conversation_acked(cfg, key, m$channel,
                             record, sent_id)
                     }
-                    bot_reset_session(sessions, key, cfg, sent_id, move$ack,
+                    fresh <- bot_reset_session(sessions, key, cfg, sent_id, move$ack,
                                       record, system = system, model = model,
                                       provider = provider,
                                       tools_filter = tools_filter,
                                       room_id = m$channel)
+                    if (identical(key, m$channel)) {
+                        bot_publish_model(chat, m$channel, fresh, cfg, self_id)
+                    }
                 }
             } else if (!is.null(sent_id)) {
                 session$seen_event_ids <- bot_remember_event(session$seen_event_ids,
@@ -2817,11 +2884,14 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
             )
             conversation <- bot_conversation_acked(cfg, skey, m$channel,
                 conversation, sent_id)
-            bot_reset_session(sessions, skey, cfg, sent_id, ack,
+            fresh <- bot_reset_session(sessions, skey, cfg, sent_id, ack,
                               conversation, system = system, model = model,
                               provider = provider,
                               tools_filter = tools_filter,
                               room_id = m$channel)
+            if (is.null(m$thread)) {
+                bot_publish_model(chat, m$channel, fresh, cfg, self_id)
+            }
             replied <- replied + 1L
             next
         }
@@ -2830,6 +2900,8 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
         # ahead of its first reply. To the room and not to the model:
         # telling the model which files were held back invites it to
         # read them.
+        if (!.room_vault_bind(session, hooks$instance_vault, cfg, chat_now, m$channel,
+                              self_id, sender, tools_filter %||% cfg$tools_filter)) next
         trust_note <- bot_trust_notice(session)
         if (!is.null(trust_note)) {
             sent_id <- tryCatch(
@@ -2907,7 +2979,9 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
             s
         })
         session$context_edit_events <- list()
+        vault_check <- session$room_vault_check
         .room_media_bind(session, cfg, chat_now, sender, m$channel, m$thread)
+        ingest_content <- .room_image_followup(session, chat_now(), cfg, self_id, m, ingest_content)
         reply <- tryCatch(rooms_with_activity(session, chat, m$channel, function() {
             .audit_with_origin(session, list(kind = "matrix", event_id = m$id,
                     room = m$channel, thread = m$thread, requester = sender),
@@ -2917,8 +2991,14 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
             session$job_resume <- NULL
             session$ask_room <- NULL
             session$send_room_file <- NULL
+            session$room_vault <- NULL
+            session$room_vault_check <- NULL
         })
         chat.api::chat_typing(chat_now(), m$channel, FALSE)
+        if (is.null(m$thread) && isTRUE(session$model_advertised) &&
+            !identical(session$model_published_route, bot_work_route(session))) {
+            bot_publish_model(chat, m$channel, session, cfg, self_id)
+        }
         if (is.null(reply) || !nzchar(reply)) {
             reply <- "(no reply)"
         }
@@ -2932,6 +3012,7 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
         if (!is.null(badge)) {
             reply <- paste0(badge, "\n\n", reply)
         }
+        if (is.function(vault_check) && !isTRUE(tryCatch(vault_check(), error = function(e) FALSE))) next
         sent_id <- tryCatch(
                             bot_reply_send(chat, m$channel, reply,
                 markdown = TRUE, thread = m$thread, session = session,
@@ -3005,6 +3086,7 @@ bot_backfill_sessions <- function(chat, sessions, cfg, system = NULL,
                         error = function(e) NA_character_)
     n <- 0L
     for (rid in rooms) {
+        if (!.room_vault_admit(cfg, chat, rid, self_id)) next
         # Already chronological. chat_history() flips the platform's
         # newest-first paging inside the adapter, which is where the
         # direction was asked for -- this loop used to rev() the chunk
@@ -3135,6 +3217,7 @@ bot_backfill_room <- function(chat, sessions, cfg, rid, msgs, ids, self_id,
             bot_ingest_body(m$sender, body,
                             multi_human || m$sender %in% room_bots)
         }
+        content <- .room_image_backfill(session, cfg, rid, m, content)
         # A picture sent while the bot was not running is kept as the
         # live path keeps one, and the history gets its receipt, with
         # the kept file's path. None goes to the model and nothing is
@@ -3272,10 +3355,15 @@ bot_cwd_unavailable <- function(dir) {
 #' corteza runs a conversation. What becomes of one once it ends, where
 #' a thread's earlier context comes from, and which rooms' messages the
 #' host answers itself, belong to the host that runs the bot over time
-#' (a host might file segments and fold them into topic rooms). Four
-#' slots, all optional:
+#' (a host might file segments and fold them into topic rooms).
+#' The optional hooks are:
 #'
 #' \describe{
+#'   \item{\code{instance_vault()}}{Returns a list with the canonical
+#'     directories \code{instance} and \code{vault}. A private invite-only
+#'     room shared with one configured operator can search and read that
+#'     vault and create or revise wiki notes. An explicit room directory
+#'     binding or \code{/cd none} takes precedence.}
 #'   \item{\code{on_archive(chat, cfg, room_id, archive)}}{Called with
 #'     each range of a room's or thread's conversation that nothing has
 #'     filed yet: at \code{/clear}, at a flush
@@ -3388,9 +3476,7 @@ bot_run_init <- function(system = NULL, model = NULL, provider = NULL,
             pending <- tryCatch(chat.api::chat_pending(chat)$invites,
                                 error = function(e) list())
             invites <- bot_allowed_invites(pending, bot_operators(cfg))
-            if (length(invites)) {
-                bot_accept_invites(chat, invites)
-            }
+            joined <- bot_accept_invites(chat, invites)
             # Backfill: in-memory session history is process-local and dies
             # on restart, so a fresh process loses every prior reply and
             # every out-of-band send (briefings, manual bot_send). Pull
@@ -3412,6 +3498,10 @@ bot_run_init <- function(system = NULL, model = NULL, provider = NULL,
                 message(sprintf("bot_run: backfilled %d room session(s)",
                                 n_rooms))
             }
+            rooms <- vapply(bot_sessions_list(sessions), function(s) s$room_id,
+                            character(1))
+            bot_prime_model_rooms(chat, sessions, cfg, unique(c(cfg$room_id, joined, rooms)),
+                                  system, model, provider, tools_filter)
             # Fresh process, fresh sessions on whatever this run was
             # given: clear any badge rename left over from a previous run.
             #

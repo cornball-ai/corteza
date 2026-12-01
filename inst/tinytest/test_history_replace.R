@@ -1328,7 +1328,10 @@ local({
         # Entries added at the end.
         ".output_keep_reply :: session$history" = 1L,
         "apply_exit_marker :: session$history" = 1L,
-        "bot_poll :: session$history" = 3L,
+        # An image turn appends the operator's request and the bot's
+        # clarification. The generation command appends its event receipt.
+        "bot_poll :: session$history" = 5L,
+        ".room_image_command :: session$history" = 1L,
         "bot_backfill_room :: session$history" = 1L,
         "bot_job_settled :: s$history" = 1L,
         "bot_job_settled :: recipient$history" = 1L,
