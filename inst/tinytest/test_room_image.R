@@ -6,6 +6,7 @@ local({
     ns <- asNamespace("corteza")
     root <- tempfile("image-room-")
     dir.create(root)
+    root <- normalizePath(root, winslash = "/", mustWork = TRUE)
     on.exit(unlink(root, recursive = TRUE), add = TRUE)
     token <- file.path(root, "synthetic-token")
     writeBin(charToRaw("fixture"), token)

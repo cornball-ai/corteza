@@ -7,6 +7,7 @@ local({
     ns <- asNamespace("corteza")
     root <- tempfile("vault-room-")
     dir.create(root)
+    root <- normalizePath(root, winslash = "/", mustWork = TRUE)
     on.exit(unlink(root, recursive = TRUE), add = TRUE)
     Sys.setenv(CORTEZA_STATE_DIR = file.path(root, "state"),
                XDG_CONFIG_HOME = file.path(root, "config"), R_USER_CONFIG_DIR = file.path(root, "config"))
