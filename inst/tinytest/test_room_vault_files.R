@@ -15,6 +15,13 @@ local({
     }
     first <- vault("first")
     second <- vault("second")
+    if (!requireNamespace("pensar", quietly = TRUE)) {
+        writeLines("Fixture source.", file.path(first, "raw/articles/source.md"))
+        expect_true(grepl("Fixture source.", read(first, "raw/articles/source.md"), fixed = TRUE))
+        expect_true(grepl("raw/articles/source.md", search(first, "Fixture source."), fixed = TRUE))
+        expect_error(save(first, "wiki/page.md", "Fixture note."), "note writer is unavailable")
+        return(invisible(NULL))
+    }
     revision <- function(result) {
         sub("^Revision: ", "", strsplit(result, "\n", fixed = TRUE)[[1L]][2L])
     }

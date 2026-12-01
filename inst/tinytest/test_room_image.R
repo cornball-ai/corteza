@@ -191,9 +191,14 @@ local({
         prior <<- session$history
         if (has_audience) {
             expect_identical(session$room_vault$root, vault)
-            saved <- ns$.room_vault_execute(session, "vault_write",
-                list(path = "wiki/thumbnail.md", text = "The fixture prefers a wide thumbnail."), FALSE)
-            expect_false(isTRUE(saved$isError))
+            if (requireNamespace("pensar", quietly = TRUE)) {
+                saved <- ns$.room_vault_execute(session, "vault_write",
+                    list(path = "wiki/thumbnail.md", text = "The fixture prefers a wide thumbnail."), FALSE)
+                expect_false(isTRUE(saved$isError))
+            } else {
+                found <- ns$.room_vault_execute(session, "vault_search", list(query = "thumbnail"), FALSE)
+                expect_false(isTRUE(found$isError))
+            }
         }
         "I can see the previous room image."
     })
@@ -206,7 +211,8 @@ local({
     expect_true(any(vapply(prior, function(x) identical(x$content, paste("/image", original)), TRUE)))
     expect_identical(tail(texts, 1L), "I can see the previous room image.")
     if (has_audience) {
-        expect_true(file.exists(file.path(vault, "wiki/thumbnail.md")))
+        expect_identical(file.exists(file.path(vault, "wiki/thumbnail.md")),
+                         requireNamespace("pensar", quietly = TRUE))
         invited <- TRUE
         expect_false(can_offer())
         count <- length(requests)

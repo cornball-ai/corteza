@@ -1,3 +1,4 @@
+if (!requireNamespace("chat.api", quietly = TRUE)) exit_file("needs chat.api")
 local({
     owner <- getFromNamespace(".room_vault_owner", "corteza")
     chat <- structure(list(), class = c("chat_matrix", "chat_client"))
