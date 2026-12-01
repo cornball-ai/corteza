@@ -1354,6 +1354,32 @@ If discovery fails or is unavailable, the current and configured `models`
 entries remain selectable. Refresh the list with `/model`; numeric selection
 uses the last displayed list.
 
+Matrix rooms accept `/model <name> <provider>` as one message, both at
+the start of a conversation and between turns. In a room, `/model default`
+restores its startup work model and reply model while keeping the conversation.
+Older bots accept the explicit pair and can list their choices with `/model`.
+Use `/model --reply <name> <provider>` to choose the model that answers
+in the conversation. In talker mode this keeps the worker assigned to
+delegated jobs, including when the reply hits a provider limit and retries.
+`/model --reply` shows the reply model. `/model --reply default`
+restores the startup reply model. An explicit work-model switch selects
+that provider's configured pair again. Room overrides last until the
+session clears or the bot restarts.
+
+In invite-only, two-member rooms the bot publishes
+`org.matrix.msc4332.commands` under its own Matrix user ID when it joins,
+starts, or changes models. The `ai.cornball.model` field contains
+`choices` (an array of `{model, provider}` pairs), the room's `current`
+and `default` work pairs, and the exact `reset` command. The work model
+runs jobs in talker mode. A separately configured reply model can differ.
+For reply selection, `reply`, `reply_choices`, and `reply_default` use
+the same pair format. Append the model ID and provider ID to
+`reply_command` with a space between each word. Send `reply_reset`
+verbatim to restore the reply model.
+Catalog discovery remains available through the chat command. Published
+choices come from the configured routes and the current room session.
+The bot can answer the text command in rooms that deny the state write.
+
 `/effort` reports the current reasoning setting and `/effort high` changes it
 for the current conversation. `/effort default` removes the session override
 and uses configuration, or the provider default when none is configured.
@@ -1980,6 +2006,26 @@ and mx.crypto 0.2.2.2. Uploads contain ciphertext; the file metadata travels
 inside the encrypted room event. Older adapters report that attachment sending
 is unavailable. File sends from threads are refused until the transport's
 file contract can preserve their destination.
+
+### Generate images in private bot rooms
+
+To enable `/image <description>`, give the bot service its gpu.ctl router's
+`GPU_HOST_BASE` and `GPU_HOST_TOKEN` (a path to its raw bearer token file).
+Set the Matrix bot configuration's `image_generation` field to
+`{"enabled": true, "entry": "image"}`. The entry must accept a text prompt
+and return a PNG. Set `enabled` to `false` to disable it.
+
+The bot advertises `image {prompt}` in invite-only rooms with one configured
+operator. In the main conversation, use `/image` or ask the bot to create an
+image. For a thumbnail with no visual description, the bot asks what to show.
+Reply in the same room with the subject and any text or say `cancel`.
+
+The bot announces when generation starts. It sends the description to the
+configured GPU service and requests 1024 by 576 for a wide thumbnail or 1024
+by 1024 for a square one. It checks the audience again before sending the PNG.
+The conversation retains the prompt, the delivered image's dimensions and its
+Matrix event ID. A vision-enabled bot can show that image to its reply model
+when you ask about the result. `keep_attachments` controls local file retention.
 
 ## R options
 

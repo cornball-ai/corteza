@@ -101,6 +101,9 @@
                          bot_room_listing(hits))))
     }
     destination <- hits[[1L]]
+    if (.room_vault_private(cfg, destination$id)) {
+        return(err("This conversation's private vault history cannot be consulted from another room."))
+    }
     key <- bot_session_key(destination$id, thread)
     if (identical(key, job_worker_key(session))) {
         return(err("That is this conversation; answer from your own context."))

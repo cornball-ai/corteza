@@ -282,6 +282,7 @@ rooms_activity_due <- function(acc, now = Sys.time(),
 # differently depending on whether chat.api happens to be attached.
 rooms_activity_flush <- function(acc, chat, channel, now = Sys.time(),
                                  send = NULL, edit = NULL) {
+    if (!.room_vault_check(acc$session)) return(invisible(FALSE))
     frame <- rooms_activity_frame(acc)
     text <- frame$text
     if (!nzchar(text)) {

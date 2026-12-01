@@ -31,6 +31,7 @@
          tools = tools,
          table = if (is.environment(table)) format(table),
          channel = session$channel %||% "",
+         instance_vault = session$room_vault$tools,
          task_list = .task_list_on(session),
          talker = isTRUE(session$talker),
          plan_capable = .prefix_plan_capable(session),
@@ -84,6 +85,14 @@
 # Compose the prefix: the session's tools (or the caller's `tools`) and
 # its system text, by what the session is, never by its mode.
 .prefix_compose <- function(session, tools = NULL) {
+    if (!is.null(session$room_vault)) {
+        allowed <- session$room_vault$tools
+        if (!is.null(tools)) allowed <- intersect(allowed, vapply(tools, "[[", "", "name"))
+        return(list(tools = .room_vault_schemas(allowed), system = paste(
+            session$system %||% "", "This bot conversation uses its registered pensar vault.",
+            "Use the offered vault tools for finding, reading, and saving notes.",
+            "Read the current revision before changing an existing wiki page.", sep = "\n")))
+    }
     if (is.null(tools)) {
         tools <- .prefix_base_tools(session)
     }

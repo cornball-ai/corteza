@@ -70,10 +70,15 @@ call \code{\link{bot_run}}, which wraps both.
 corteza runs a conversation. What becomes of one once it ends, where
 a thread's earlier context comes from, and which rooms' messages the
 host answers itself, belong to the host that runs the bot over time
-(a host might file segments and fold them into topic rooms). Four
-slots, all optional:
+(a host might file segments and fold them into topic rooms).
+The optional hooks are:
 
 \describe{
+  \item{\code{instance_vault()}}{Returns a list with the canonical
+    directories \code{instance} and \code{vault}. A private invite-only
+    room shared with one configured operator can search and read that
+    vault and create or revise wiki notes. An explicit room directory
+    binding or \code{/cd none} takes precedence.}
   \item{\code{on_archive(chat, cfg, room_id, archive)}}{Called with
     each range of a room's or thread's conversation that nothing has
     filed yet: at \code{/clear}, at a flush

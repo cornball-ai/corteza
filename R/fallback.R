@@ -398,7 +398,10 @@
         }
         args <- agent_args
         pair <- NULL
-        if (isTRUE(session$talker)) {
+        # A room can explicitly choose its reply model independently.
+        # The talker still tries its fallback chain, and a job submitted
+        # during any attempt keeps the worker the room selected.
+        if (isTRUE(session$talker) && !isTRUE(session$room_reply_override)) {
             pair <- .model_pair(session, cand$provider,
                 if (i == 1L) session$.model_pairs[[cand$provider]]$doer$model %||%
                     session$doer_model %||% cand$model else cand$model)

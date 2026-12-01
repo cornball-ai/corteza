@@ -611,6 +611,9 @@ new_session <- function(channel = c("cli", "console", "matrix"),
     executor_wants_context <- "context" %in% executor_formals ||
     "..." %in% executor_formals
     execute <- function(name, args, context) {
+        if (name %in% .room_vault_names) {
+            return(.room_vault_execute(session, name, as.list(args), session_dry_run()))
+        }
         if (identical(name, "send_room_file")) {
             if (session_dry_run()) {
                 return(ok("Dry run: would send a file to this conversation."))
@@ -646,6 +649,15 @@ new_session <- function(channel = c("cli", "console", "matrix"),
     }
     function(name, args, context = NULL) {
         internal_name <- unsanitize_tool_name(name)
+        if (!is.null(session$room_vault) &&
+            (!internal_name %in% session$room_vault$tools ||
+             is.null(.prefix_tool(session, internal_name)))) {
+            return("[vault scope: this tool is unavailable in this conversation]")
+        }
+        if (internal_name %in% .room_vault_names &&
+            (is.null(session$room_vault) || !.room_vault_check(session))) {
+            return("[vault scope: access is unavailable in this conversation]")
+        }
         ids <- .audit_safe(.audit_tool_call(session, internal_name, args)) %||% list()
         .remote_check_stop(session)
         # A stop asked for ends the turn before the call (R/turn-stop.R).
@@ -791,6 +803,16 @@ new_session <- function(channel = c("cli", "console", "matrix"),
         # Resolve once up front so policy() and the sticky classifier
         # below see the same paths/urls.
         call$paths <- resolve_paths(call)
+        if (internal_name %in% .room_vault_names) {
+            call$context$instance_vault <- TRUE
+            call$context$vault_owner <- session$room_vault$owner
+            root <- session$room_vault$root
+            call$paths <- c(root, file.path(root, call$paths))
+            if (identical(internal_name, "vault_search")) {
+                personal <- path.expand(get_personal_paths())
+                call$paths <- c(call$paths, personal[startsWith(personal, paste0(root, "/"))])
+            }
+        }
         call$urls <- resolve_urls(call)
         # Pass session$config so the /permissions contract (configured
         # approval_mode + dangerous_tools + per-tool permissions) is
@@ -1355,6 +1377,7 @@ turn <- function(prompt, session, tool_executor = NULL, tools = NULL) {
 }
 
 .turn_impl <- function(prompt, session, tool_executor = NULL, tools = NULL) {
+    if (!.room_vault_check(session)) stop("The private vault conversation is unavailable.", call. = FALSE)
     .remote_check_stop(session)
     stopifnot(is.environment(session))
     .secret_environment(session)

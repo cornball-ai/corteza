@@ -39,11 +39,12 @@
 # The request callback: asked at each request's start, before anything
 # is sent, then the audit's.
 .turn_request_callback <- function(session, audit_cb) {
-    if (!is.function(session$stop_requested)) {
+    if (!is.function(session$stop_requested) && !is.function(session$room_vault_check)) {
         return(audit_cb)
     }
     function(event) {
         if (identical(event$phase, "start")) {
+            if (!.room_vault_check(session)) stop(.turn_stop_condition())
             .turn_stop_check(session)
         }
         if (is.function(audit_cb)) {
