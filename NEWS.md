@@ -1,3 +1,9 @@
+# corteza 0.8.1.5
+
+* Verified room owners can choose a model with their opening question.
+  Bots can use private context for a single request and retrieve the
+  relevant archive when its owner continues a thread.
+
 # corteza 0.8.1.4
 
 * Hosts can grant read-only vault access per workspace. A verified
