@@ -78,9 +78,18 @@
     text
 }
 
-.room_vault_read <- function(root, path) {
+.room_vault_read <- function(root, path, line = NULL) {
     root <- .room_vault_root(root)
     file <- .room_vault_path(root, .room_vault_parts(path))
+    if (!is.null(line)) {
+        if (!is.numeric(line) || length(line) != 1L || !is.finite(line) ||
+            line < 1 || line != floor(line)) stop("Supply a positive line number.")
+        if (!requireNamespace("pensar", quietly = TRUE) ||
+            !"recall_read" %in% getNamespaceExports("pensar"))
+            stop("Passage reads require an installed pensar with recall support.")
+        passage <- getExportedValue("pensar", "recall_read")(path, root, line)
+        return(paste0("Path: ", path, "\n", substr(passage, 1L, 6400L)))
+    }
     bytes <- .room_vault_bytes(file, 65536L)
     if (length(bytes) > 65536L) stop("The page exceeds the complete-read limit of 64 KiB.")
     paste0("Path: ", path, "\nRevision: ", digest::digest(bytes, algo = "sha256", serialize = FALSE),
@@ -92,6 +101,20 @@
     if (!.room_vault_string(query, 512L) || grepl("[[:cntrl:]]", query))
         stop("Use a single line of search text.")
     needle <- tolower(trimws(query))
+    if (requireNamespace("pensar", quietly = TRUE) &&
+        "recall_search" %in% getNamespaceExports("pensar")) {
+        hits <- getExportedValue("pensar", "recall_search")(query, root)
+        # The room excludes additional files such as indexes and agent
+        # instructions, even if the search provider returns them.
+        allowed <- vapply(hits$path, function(path) tryCatch({
+            .room_vault_path(root, .room_vault_parts(path))
+            TRUE
+        }, error = function(e) FALSE), logical(1))
+        hits <- utils::head(hits[allowed, , drop = FALSE], 16L)
+        if (!nrow(hits)) return("No matching vault pages.")
+        return(paste(sprintf("%s  L%d  %s", hits$path, hits$line,
+                             substr(hits$excerpt, 1L, 241L)), collapse = "\n"))
+    }
     paths <- c("wiki", "raw")
     hits <- character()
     # list.files(recursive=TRUE) and Pensar's general registry both follow

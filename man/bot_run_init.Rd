@@ -78,7 +78,11 @@ The optional hooks are:
     directories \code{instance} and \code{vault}. A private invite-only
     room shared with one configured operator can search and read that
     vault and create or revise wiki notes. An explicit room directory
-    binding or \code{/cd none} takes precedence.}
+    binding or \code{/cd none} takes precedence for this form of the hook.
+    To grant access by workspace, define \code{instance_vault(owner, workspace)}.
+    The workspace is the bound directory or NULL in an unbound room.
+    Return NULL to deny access. Include \code{read_only = TRUE} and an
+    \code{archive} directory to grant search and read access only.}
   \item{\code{on_archive(chat, cfg, room_id, archive)}}{Called with
     each range of a room's or thread's conversation that nothing has
     filed yet: at \code{/clear}, at a flush
@@ -112,6 +116,9 @@ The optional hooks are:
     which the acknowledgement names, or NULL for none. An error is
     reported and treated as none: archive-and-reset is the critical
     path.}
+  \item{\code{vault_capture(text, vault)}}{Optional explicit capture in
+    a verified private writable vault conversation. Returns the relative
+    path of the saved article or note.}
   \item{\code{thread_context(chat, room_id, thread_root)}}{Called once
     per thread session before its first reply. Returns
     \code{list(segment, vault, kind)} naming the archived

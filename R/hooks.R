@@ -9,7 +9,8 @@
 # and nothing is filed, a thread reply starts from the thread's own
 # history, and every message is the bot's to answer.
 
-BOT_HOOK_NAMES <- c("on_clear", "thread_context", "on_message", "on_archive", "instance_vault")
+BOT_HOOK_NAMES <- c("on_clear", "thread_context", "on_message", "on_archive",
+                    "instance_vault", "vault_capture")
 
 #' Host callbacks supported by the Matrix bot
 #' @return Character vector of callback names accepted in the bot's hooks list.

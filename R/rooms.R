@@ -2995,7 +2995,15 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
         reply <- tryCatch(rooms_with_activity(session, chat, m$channel, function() {
             .audit_with_origin(session, list(kind = "matrix", event_id = m$id,
                     room = m$channel, thread = m$thread, requester = sender),
-                               bot_run_turn_in_cwd(ingest_content, session))
+                               {
+                                   saved <- .room_capture_message(hooks$vault_capture, session,
+                                       res$messages[[i]])
+                                   if (is.null(saved)) bot_run_turn_in_cwd(ingest_content, session)
+                                   else {
+                                       session$last_turn_audit <- NULL
+                                       saved
+                                   }
+                               })
         }, cfg = cfg, thread = m$thread, run_id = m$id), finally = {
             session$job_handoff <- NULL
             session$job_resume <- NULL
@@ -3380,7 +3388,11 @@ bot_cwd_unavailable <- function(dir) {
 #'     directories \code{instance} and \code{vault}. A private invite-only
 #'     room shared with one configured operator can search and read that
 #'     vault and create or revise wiki notes. An explicit room directory
-#'     binding or \code{/cd none} takes precedence.}
+#'     binding or \code{/cd none} takes precedence for this form of the hook.
+#'     To grant access by workspace, define \code{instance_vault(owner, workspace)}.
+#'     The workspace is the bound directory or NULL in an unbound room.
+#'     Return NULL to deny access. Include \code{read_only = TRUE} and an
+#'     \code{archive} directory to grant search and read access only.}
 #'   \item{\code{on_archive(chat, cfg, room_id, archive)}}{Called with
 #'     each range of a room's or thread's conversation that nothing has
 #'     filed yet: at \code{/clear}, at a flush
@@ -3414,6 +3426,9 @@ bot_cwd_unavailable <- function(dir) {
 #'     which the acknowledgement names, or NULL for none. An error is
 #'     reported and treated as none: archive-and-reset is the critical
 #'     path.}
+#'   \item{\code{vault_capture(text, vault)}}{Optional explicit capture in
+#'     a verified private writable vault conversation. Returns the relative
+#'     path of the saved article or note.}
 #'   \item{\code{thread_context(chat, room_id, thread_root)}}{Called once
 #'     per thread session before its first reply. Returns
 #'     \code{list(segment, vault, kind)} naming the archived
