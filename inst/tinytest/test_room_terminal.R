@@ -138,6 +138,7 @@ if (identical(Sys.info()[["sysname"]], "Linux")) local({
                   is.null(s$operator_terminal))
         if (identical(ack, "error")) stop("ready reply failed")
         if (identical(ack, "changed")) members["@another:example.invalid"] <<- "join"
+        if (identical(ack, "cleared")) rows <<- c(rows, list(event("$again", "/clear")))
         ack
     }
     patch("chat_send", acknowledge)
@@ -148,11 +149,35 @@ if (identical(Sys.info()[["sysname"]], "Linux")) local({
     expect_null(request())
     expect_null(s$operator_terminal)
     expect_length(list.files(to), 0L)
+    for (ack in c("", NA_character_)) {
+        expect_null(request())
+        expect_null(s$operator_terminal)
+        expect_length(list.files(to), 0L)
+    }
     ack <- "changed"
     expect_identical(request(), ack)
     expect_null(s$operator_terminal)
     expect_length(list.files(to), 0L)
     members <- members[c(bot, owner)]
+    original <- rows
+    ack <- "cleared"
+    expect_identical(request(), ack)
+    folder <- file.path(to, s$operator_terminal$token)
+    expect_length(ns$job_read_file(file.path(folder, "history.json"))$rows, 0L)
+    rows <- original
+    write <- ns$job_write_file
+    fail <- TRUE
+    patch("job_write_file", function(path, x) {
+        if (fail && identical(basename(path), "active.json") && !is.null(x$token))
+            stop("failed to activate")
+        write(path, x)
+    }, "corteza")
+    ack <- "$no-disk"
+    expect_identical(request(), ack)
+    expect_null(s$operator_terminal)
+    expect_identical(ns$job_read_file(file.path(to, "active.json"))$status, "closed")
+    expect_length(list.files(to, pattern = "^20"), 0L)
+    fail <- FALSE
     ack <- "$ready"
     expect_identical(request(), ack)
     token <- s$operator_terminal$token

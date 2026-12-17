@@ -140,12 +140,13 @@ bot_is_rc_command <- function(body) identical(trimws(body), "/rc")
                        session = t$pane$session), endpoint = t, rows = rows)
 }
 
-# Keep the proposed view in memory until Matrix acknowledges the ready
-# reply. Recheck the pane and audience after that network round trip.
+# Refresh the view after the ready reply. A clear, membership change or
+# pane replacement can happen while the server acknowledges the message.
 .terminal_activate <- function(session, cfg, chat, m, bot, proposal) {
-    t <- .terminal_target(cfg, chat, m$channel, bot)
+    fresh <- .terminal_available(cfg, chat, m, bot)
+    t <- fresh$endpoint
     if (is.null(t) || !identical(t, proposal$endpoint)) return(invisible(FALSE))
-    rows <- proposal$rows
+    rows <- fresh$rows
     active <- list(instance = t$pane$instance, owner = m$sender, bot = bot, room = m$channel, to = t$to,
                    token = job_new_id(), expires = as.numeric(Sys.time()) + 3600, seq = 0L,
                    last = if (length(rows)) utils::tail(rows, 1L)[[1L]]$id)
@@ -178,7 +179,7 @@ bot_is_rc_command <- function(body) identical(trimws(body), "/rc")
     if (.terminal_string(request) && grepl("^[A-Za-z0-9_-]{16,128}\\z", request, perl = TRUE)) {
         target$request_id <- request
     }
-    text <- if (identical(target$status, "ready")) "Terminal ready for this conversation." else
+    text <- if (identical(target$status, "ready")) "Terminal found. Wait for Connected in the pane." else
         "This conversation has no verified live terminal."
     if (!is.null(m$thread)) {
         text <- "Terminal handoff is unavailable for Matrix threads. The main room has a separate conversation."
@@ -199,7 +200,11 @@ bot_is_rc_command <- function(body) identical(trimws(body), "/rc")
     id <- bot_event_id(chat.api::chat_send(chat, m$channel, text, thread = thread,
                        content = list(ai.cornball.terminal = target)))
     if (!.terminal_string(id)) return(NULL)
-    if (!is.null(proposal)) .terminal_activate(session, cfg, chat, m, bot, proposal)
+    if (!is.null(proposal)) {
+        # Preserve the reply ID even when a final check or local write fails.
+        tryCatch(.terminal_activate(session, cfg, chat, m, bot, proposal),
+                 error = function(e) FALSE)
+    }
     id
 }
 

@@ -2061,7 +2061,9 @@ text. The console discards messages after display and inputs after acknowledgeme
 or disconnect. A crash can leave files behind. Terminal scrollback retains text.
 
 The pane waits for a verified `/rc` and acknowledgement of the ready reply.
-The bot rechecks the room and pane before releasing any conversation text.
+The bot refreshes the history and rechecks the room and pane before releasing
+any text. Wait for Connected in the pane. If the last check fails, the pane
+stays disconnected and the room can still show the earlier ready response.
 It shows verified encrypted messages from the latest 100 events after the last
 clear. A missing history position ends the session. The bot checks that the room
 is an invite-only two-person room with
