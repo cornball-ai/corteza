@@ -3,7 +3,8 @@
 .room_progress_content <- function(content, chat, room, cfg) {
     owner <- Sys.getenv("MATRIX_QUIET_PROGRESS_FOR")
     if (!nzchar(owner) || !isTRUE(chat$e2ee) || is.null(cfg$user_id) ||
-        !identical(.room_vault_owner(chat, room, cfg, cfg$user_id), owner)) return(content)
+        !identical(tryCatch(.room_vault_owner(chat, room, cfg, cfg$user_id),
+                            error = function(e) NULL), owner)) return(content)
     algorithm <- tryCatch(chat.api::chat_get_state(chat, room, "m.room.encryption")$algorithm,
                           error = function(e) NULL)
     if (identical(algorithm, "m.megolm.v1.aes-sha2")) {

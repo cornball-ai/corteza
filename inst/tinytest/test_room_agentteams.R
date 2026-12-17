@@ -13,8 +13,16 @@ local({
     expect_true(ns$.room_agentteams_observation(report))
     expect_false(ns$.room_agentteams_observation(report, "@bot:ex"))
     expect_true(ns$.room_agentteams_observation(report, "@other:ex"))
+    report$body <- strrep("a", 33000)
+    report$raw$content <- ns$.room_agentteams_text(report$body, "id", report = TRUE)
+    expect_null(report$raw$content$org.agentteams.report)
+    expect_false(ns$.room_agentteams_observation(report, "@bot:ex"))
+    report$kind <- "notice"
+    expect_true(ns$.room_agentteams_observation(report, "@bot:ex"))
     plain <- function(chat, room, text) text
     expect_equal(ns$.room_send(plain, list(), room, "plain", content = list(x = 1)), "plain")
+    expect_equal(ns$.room_send(plain, list(), room, "edit", content = list(x = 1),
+                              edit = TRUE), "edit")
     ns$bot_reply_send(chat, room, "Done sample-secret-value", session = s,
                       thread = "$thread", run_id = "$trigger")
     first <- latest()

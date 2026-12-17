@@ -25,8 +25,9 @@
     # an incoming command, including when another participant copies it.
     if (!is.null(backfill_as) && isTRUE(message$self) &&
         identical(message$sender, backfill_as) && identical(message$kind, "message") &&
-        is.list(content[["org.agentteams.report"]]) &&
-        identical(content[["org.agentteams.report"]][["text"]], message$body)) return(FALSE)
+        (isTRUE(content[["org.agentteams.progress_only"]]) ||
+         (is.list(content[["org.agentteams.report"]]) &&
+          identical(content[["org.agentteams.report"]][["text"]], message$body)))) return(FALSE)
     relation <- content[["m.relates_to"]]
     projected(content) || (is.list(relation) && identical(relation[["rel_type"]], "m.replace") &&
         projected(content[["m.new_content"]]))
@@ -45,6 +46,7 @@
 .room_send <- function(send, chat, ..., content = NULL, mentions = NULL, edit = FALSE) {
     if (is.null(content) || !.room_content_supported(chat, if (edit) "chat_edit" else "chat_send"))
         return(send(chat, ...))
+    if (is.null(mentions)) return(send(chat, ..., content = content))
     send(chat, ..., content = content, mentions = mentions)
 }
 
