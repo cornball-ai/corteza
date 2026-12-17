@@ -1533,6 +1533,26 @@ local({
     expect_false("$2" %in% s$seen_event_ids)
 })
 
+local({
+    iso <- isolate_config(base_cfg())
+    on.exit(restore_config(iso), add = TRUE)
+    cfg <- corteza:::bot_load_config()
+    room <- "!room:example"
+    bot <- cfg$user_id
+    sessions <- seeded_sessions(room)
+    text <- "Operator (terminal): fixture"
+    notice <- function(id, tagged = TRUE, verified = TRUE) {
+        chat.api::chat_message(id, room, bot, text, Sys.time(), self = TRUE,
+            kind = "notice", encrypted = TRUE, sender_verified = verified,
+            raw = list(content = list(ai.cornball.terminal_input = tagged)))
+    }
+    messages <- list(notice("$one"), notice("$two", FALSE), notice("$three", TRUE, FALSE))
+    count <- corteza:::bot_backfill_room(NULL, sessions, cfg, room, messages,
+        vapply(messages, "[[", "", "id"), bot)
+    expect_equal(count, 1L)
+    expect_identical(get(room, sessions)$history, list(list(role = "user", content = text)))
+})
+
 # An unreachable homeserver backfills nothing rather than failing the
 # whole startup. A bot with no history is still a working bot.
 local({

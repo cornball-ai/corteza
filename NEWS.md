@@ -1,3 +1,8 @@
+# corteza 0.8.1.6
+
+* The /rc command can attach a verified operator to a private Matrix
+  conversation through an enrolled host console. Approvals stay in Matrix.
+
 # corteza 0.8.1.5
 
 * Verified room owners can choose a model with their opening question.

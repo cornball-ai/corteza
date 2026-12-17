@@ -251,7 +251,23 @@ local({
     expect_identical(get(room, envir = reg), s)
     record <- ns$bot_conversation_begin(cfg, room, room,
                                         list(id = "$c", ts = 1))
+    view <- normalizePath(root)
+    token <- ns$job_new_id()
+    s$operator_terminal <- list(to = view, token = token, instance = "fixture")
+    if (identical(Sys.info()[["sysname"]], "Linux")) {
+        dir.create(file.path(view, token), mode = "0700")
+        snapshot <- file.path(view, token, "history.json")
+        ns$job_write_file(snapshot, list(token = token))
+        active <- file.path(view, "active.json")
+        ns$job_write_file(active, s$operator_terminal)
+    }
     fresh <- ns$bot_reset_session(reg, room, cfg, NULL, "ack", record)
+    expect_null(s$operator_terminal)
+    expect_null(fresh$operator_terminal)
+    if (identical(Sys.info()[["sysname"]], "Linux")) {
+        expect_false(file.exists(snapshot))
+        expect_identical(ns$job_read_file(active)$status, "closed")
+    }
     expect_false(identical(fresh, s))
     expect_identical(fresh$conversation_id, record$id)
     expect_identical(get(room, envir = reg), fresh)

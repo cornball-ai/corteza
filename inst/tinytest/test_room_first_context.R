@@ -52,7 +52,8 @@ local({
             history_visibility = "joined", membership = members, third_party_invites = character())),
         "chat.api")
     incoming <- NULL
-    patch("chat_poll", function(...) list(first_run = FALSE, messages = list(incoming),
+    patch("chat_poll", function(...) list(first_run = FALSE,
+        messages = if (is.null(incoming)) list() else list(incoming),
         invites = list(), reactions = list()), "chat.api")
     message <- function(id, text, sender = owner, thread = NULL, first = FALSE) {
         chat.api::chat_message(id, room, sender, text, ts = Sys.time(), thread = thread,
@@ -125,6 +126,32 @@ local({
     s <- ns$bot_sessions_list(sessions)[[1L]]
     expect_false(any(grepl(memory, as.character(c(s$history, s$transcript, sent)), fixed = TRUE)))
     expect_null(s$room_first_context)
+    # A notice acknowledged by the bot enters the same conversation.
+    # It is local input, never a claim about a verified Matrix device.
+    terminal <- chat.api::chat_message("$terminal", room, owner,
+                                       "Operator (terminal): /clear", Sys.time())
+    class(terminal) <- c("corteza_terminal_input", class(terminal))
+    incoming <- NULL
+    patch(".terminal_tick", function(...) if (is.null(incoming)) list(terminal) else list())
+    transcript <- ns$bot_transcript_add
+    recorded_sender <- NULL
+    patch("bot_transcript_add", function(session, event_id, role, content, event = NULL, ...) {
+        if (identical(event_id, "$terminal")) recorded_sender <<- event$sender
+        transcript(session, event_id, role, content, event = event, ...)
+    })
+    host_calls <- 0L
+    hooks$on_message <- function(...) {
+        host_calls <<- host_calls + 1L
+        TRUE
+    }
+    expect_equal(suppressMessages(corteza::bot_poll(sessions = sessions, hooks = hooks,
+                                                    system = base)), 1L)
+    expect_equal(host_calls, 0L)
+    expect_identical(recorded_sender, bot)
+    expect_identical(length(prompts), 3L)
+    expect_true(grepl("Operator (terminal): /clear", tail(prompts, 1L)[[1L]], fixed = TRUE))
+    expect_equal(calls, 1L)
+    hooks$on_message <- NULL
     # Simulate a /sync retry after a restart when the creation is visible.
     sessions <- ns$bot_new_session_registry()
     visible_create <- TRUE

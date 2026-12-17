@@ -106,6 +106,7 @@ takes <- list(
     trust = function(b) !is.null(ns$bot_parse_trust_command(b)),
     model = function(b) !is.null(ns$bot_parse_model_command(b)),
     image = function(b) !is.null(ns$bot_parse_image_command(b)),
+    rc = function(b) ns$bot_is_rc_command(b),
     sidebar = function(b) !is.null(tryCatch(ns$bot_parse_sidebar(b),
                                             error = function(e) NULL)),
     `approve-all` = function(b) !is.null(ns$bot_parse_approval_mode(b)),

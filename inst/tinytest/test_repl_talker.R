@@ -551,6 +551,8 @@ local({
     # talker reads their instructions and the doer runs them.
     expect_true(any(grepl("Remote control is off",
                           type(ctx, "/remote-control status"), fixed = TRUE)))
+    expect_true(any(grepl("Remote control is off",
+                          type(ctx, "/rc status"), fixed = TRUE)))
     expect_true(any(grepl("No skills installed", type(ctx, "/skill list"),
                           fixed = TRUE)))
 
@@ -575,7 +577,7 @@ local({
                ask = "talker", queue = "talker", collect = "talker",
                kill = "talker", sessions = "talker", trace = "talker",
                permissions = "both", trust = "both", auto = "talker",
-               `max-tokens` = "doer", `remote-control` = "both",
+               `max-tokens` = "doer", `remote-control` = "both", rc = "both",
                dryrun = "both", paste = "talker", plan = "both",
                spent = "both", `context-edit` = "both", status = "both",
                compact = "talker", refine = "talker", flush = "talker",

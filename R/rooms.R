@@ -602,10 +602,14 @@ bot_channel_info <- function(chat, room_id) {
 # this file used to reimplement by splitting a Matrix user id on its
 # colon.
 bot_msg_record <- function(m, addressed = FALSE) {
+    request <- if (is.list(m$raw) && is.list(m$raw$content))
+        m$raw$content[["ai.cornball.terminal_request"]]
     list(channel = m$channel, id = m$id, sender = m$sender, body = m$body,
          ts = m$ts,
          is_self = isTRUE(m$self), mentions = m$mentions,
          encrypted = isTRUE(m$encrypted), sender_verified = m$sender_verified,
+         terminal_request = if (.terminal_string(request) && nchar(request, type = "bytes") <= 128L)
+             request,
          addressed = isTRUE(addressed),
          # NULL on an ordinary message and on a transport that reports
          # no media. A picture arrives as its own message carrying one
@@ -2136,6 +2140,7 @@ bot_reset_session <- function(registry, key, cfg, sent_id, ack, conversation,
         # taken while the session is still its own (R/job-conversation.R).
         job_conversation_hold(old)
         .context_room_clear(old)
+        .terminal_close(old)
         rm(list = key, envir = registry)
     }
     s <- bot_get_or_create_session(registry, key, cfg, system = system,
@@ -2397,6 +2402,7 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
     # "Were we addressed" is asked of the adapter here, once per message,
     # while the contract's own chat_message is still in hand. Below this
     # line there are only corteza records, and the answer travels on them.
+    res$messages <- c(res$messages, .terminal_tick(chat, cfg, sessions, self_id))
     res$messages <- Filter(function(m) !.room_agentteams_observation(m), res$messages)
     msgs <- lapply(res$messages, function(m) {
         bot_msg_record(m, addressed = chat.api::chat_addressed(chat, m))
@@ -2415,6 +2421,7 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
     bots <- bot_known_bots(cfg, self_id)
     for (i in seq_along(msgs)) {
         m <- msgs[[i]]
+        local_operator <- inherits(res$messages[[i]], "corteza_terminal_input")
         if (!.room_vault_admit(cfg, chat_now(), m$channel, self_id, m$sender)) next
         if (tryCatch(.delegation_route(m, cfg, chat, sessions), error = function(e) {
             message("delegation input: ", conditionMessage(e))
@@ -2446,7 +2453,7 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
         # The host's first refusal (on_message, R/hooks.R), on the
         # transport's own message: ahead of everything below, behind
         # only remote control and delegation above, which keep theirs.
-        if (bot_host_message(hooks$on_message, chat_now(), cfg, sessions,
+        if (!local_operator && bot_host_message(hooks$on_message, chat_now(), cfg, sessions,
                              session, res$messages[[i]])) {
             next
         }
@@ -2531,7 +2538,9 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
         # Ledger the incoming event once, before the gate, so both the
         # replied-to and the merely-ingested branch record it exactly
         # once and in arrival order.
-        bot_transcript_add(session, m$id, "user", ingest_body, event = m,
+        ledger_event <- m
+        if (local_operator) ledger_event$sender <- self_id
+        bot_transcript_add(session, m$id, "user", ingest_body, event = ledger_event,
                            note = media$receipt)
         if (!bot_should_respond(m, self_id, members, bots = bots,
                                 engaged_until = engaged_until,
@@ -2622,6 +2631,15 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
             next
         }
 
+        if (bot_is_rc_command(m$body)) {
+            id <- tryCatch(.terminal_reply(session, cfg, chat_now(), m, self_id),
+                           error = function(e) NULL)
+            if (!is.null(id)) {
+                session$seen_event_ids <- bot_remember_event(session$seen_event_ids, id)
+                replied <- replied + 1L
+            }
+            next
+        }
         if (bot_is_status_command(m$body)) {
             ack <- bot_status_text(session)
             sent_id <- tryCatch(
@@ -3011,8 +3029,13 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
         }
         .room_media_bind(session, cfg, chat_now, sender, m$channel, m$thread)
         ingest_content <- .room_image_followup(session, chat_now(), cfg, self_id, m, ingest_content)
+        if (local_operator && is.character(ingest_content) && length(ingest_content) == 1L) {
+            ingest_content <- paste("The operator is typing in the terminal attached to this Matrix room.",
+                "You are replying in that same conversation.", "", ingest_content, sep = "\n")
+        }
         reply <- tryCatch(rooms_with_activity(session, chat, m$channel, function() {
-            .audit_with_origin(session, list(kind = "matrix", event_id = m$id,
+            .audit_with_origin(session, list(kind = if (local_operator) "operator_terminal" else "matrix",
+                    event_id = m$id,
                     room = m$channel, thread = m$thread, requester = sender),
                                {
                                    saved <- .room_capture_message(hooks$vault_capture, session,
@@ -3218,10 +3241,13 @@ bot_backfill_room <- function(chat, sessions, cfg, rid, msgs, ids, self_id,
     for (i in seq_along(msgs)) {
         if (observations[[i]]) next
         m <- msgs[[i]]
-        # Only ordinary messages carry a turn. chat_history() has
-        # already dropped the msgtypes the contract has no word for,
-        # so this is the notice/emote filter and nothing else.
-        if (!identical(m$kind, "message")) {
+        # Only a verified operator echo can turn a notice into user input.
+        terminal_notice <- identical(m$kind, "notice") && isTRUE(m$self) && isTRUE(m$encrypted) &&
+            isTRUE(m$sender_verified) && is.list(m$raw) && is.list(m$raw$content) &&
+            identical(m$sender, self_id) && .terminal_string(m$body) &&
+            startsWith(m$body, "Operator (terminal): ") &&
+            identical(m$raw$content[["ai.cornball.terminal_input"]], TRUE)
+        if (!identical(m$kind, "message") && !terminal_notice) {
             next
         }
         body <- m$body
@@ -3261,11 +3287,9 @@ bot_backfill_room <- function(chat, sessions, cfg, rid, msgs, ids, self_id,
         if (!is.null(session$private_thread) &&
             !.room_private_thread_sender(session$private_thread, m, self_id)) next
         is_self <- isTRUE(m$self)
-        if (is_self) {
-            role <- "assistant"
-        } else {
-            role <- "user"
-        }
+        role <- if (is_self && !terminal_notice) "assistant" else "user"
+        # The operator notice already labels the speaker. Do not add the
+        # sending bot's name to it as another attribution.
         content <- if (is_self) {
             body
         } else {
@@ -3628,7 +3652,8 @@ bot_run_init <- function(system = NULL, model = NULL, provider = NULL,
 #' @export
 bot_run_step <- function(state, timeout = 30000L) {
     o <- state$opts
-    if (length(.remote_sessions())) {
+    if (length(.remote_sessions()) || any(vapply(bot_sessions_list(state$sessions),
+            function(s) !is.null(s$operator_terminal), logical(1L)))) {
         timeout <- min(timeout, 1000L)
     }
     # With work in flight, poll briefly so a finished job or an approval
