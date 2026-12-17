@@ -1352,6 +1352,10 @@ local({
         ".agent_with_fallback :: args$history" = 2L,
         ".prepare_route_context :: args$history" = 1L,
         ".fallback_resume_args :: args$history" = 1L,
+        # The opening call adds a reference to the request copy, then
+        # removes it from the result before either can enter the session.
+        ".room_first_call :: args$history" = 1L,
+        ".room_first_call :: result$history" = 1L,
         ".journal_write_segment :: envelope$history" = 1L,
         "journal_load :: seg$history" = 1L)
 
