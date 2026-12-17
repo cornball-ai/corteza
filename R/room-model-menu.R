@@ -92,6 +92,8 @@ bot_model_content <- function(session, cfg, image_available = FALSE) {
     table <- table[table$room & (table$name != "image" | image_available), ]
     commands <- lapply(seq_len(nrow(table)), function(i) {
         entry <- list(syntax = table$name[i], description = rich(table$description[i]))
+        if (table$name[i] == "rc") return(list(syntax = "rc",
+            description = rich("Open a terminal for this conversation, when available.")))
         if (nzchar(table$argument[i])) {
             arg <- if (table$name[i] == "image") "{prompt}" else "{arguments}"
             entry$syntax <- paste(entry$syntax, arg)

@@ -2027,6 +2027,48 @@ The conversation retains the prompt, the delivered image's dimensions and its
 Matrix event ID. A vision-enabled bot can show that image to its reply model
 when you ask about the result. `keep_attachments` controls local file retention.
 
+### Host terminal for a private Matrix room
+
+A verified operator can request the main room's terminal with `/rc`. The bot replies
+in the encrypted conversation. A ready reply includes the SSH host alias and the
+name of a live tmux session. Matrix and terminal input go through the same room
+session, model and approval flow. Matrix shows local input as a bot notice labeled
+`Operator (terminal)`. Approval prompts stay in Matrix.
+
+For a client-initiated request, include the random string
+`ai.cornball.terminal_request` in the encrypted `/rc` message. Use 16 to 128
+ASCII letters, digits, underscores or hyphens. The bot echoes it as
+`ai.cornball.terminal.request_id` on either a ready or unavailable response.
+
+Install the package's `inst/bin/corteza-room-terminal` helper on the SSH host with
+the matching Corteza package. The operator chooses two owner-only host directories
+per bot. Bind the input directory read-only into that bot and the output directory
+read-write. Put them outside any directories shared with other instances. Set
+`CORTEZA_TERMINAL_INPUT` and `CORTEZA_TERMINAL_OUTPUT` to the container paths.
+The gate checks a Linux read-only mount as well as file ownership and modes.
+
+On the host, create an owner-only JSON profile in the `room-terminals` subdirectory
+of the user's Corteza configuration directory. Name it `PROFILE.json` and set
+`CORTEZA_TERMINAL_PROFILE=PROFILE` in the bot. Its fields are `host` (a configured
+SSH alias), `bot` and `owner` (full Matrix IDs), and `input` and `output` (the
+corresponding absolute host directory paths). Protect the profile directory with
+mode 0700 and the profile with mode 0600. Run `corteza-room-terminal PROFILE ROOM_ID`
+on the host before requesting a handoff. Repeated and simultaneous calls verify
+and reuse the same live pane. A different session occupying that name causes an error.
+
+Use private temporary storage for both directories. They briefly hold decrypted
+text. The console discards messages after display and inputs after acknowledgement
+or disconnect. A crash can leave files behind. Terminal scrollback retains text.
+
+The pane waits for a verified `/rc` before it can display or submit anything.
+It shows verified encrypted messages from the latest 100 events after the last
+clear. A missing history position ends the session. The bot checks that the room
+is an invite-only two-person room with
+joined-only history, and a live host pane. A session lasts one hour and a membership
+change ends it. A stale pane, unreadable history, missing host setup or adapter
+without structured encrypted sends yields an unavailable response. A Matrix thread
+is a separate conversation and has no native room-terminal binding.
+
 ## R options
 
 | Option | Default | Description |

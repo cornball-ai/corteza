@@ -1,0 +1,203 @@
+#!/usr/bin/env Rscript
+
+# Run on the SSH host. The selected bot receives a read-only bind mount of input
+# and a writable mount of output. The homeserver and bot credentials stay in the bot.
+args <- commandArgs(trailingOnly = TRUE)
+if (length(args) == 2L && grepl("^[a-z][a-z0-9_-]{0,39}$", args[[1L]])) {
+    root <- file.path(tools::R_user_dir("corteza", "config"), "room-terminals")
+    f <- file.path(root, paste0(args[[1L]], ".json"))
+    valid <- utils::getFromNamespace(".terminal_path", "corteza")
+    if (!valid(root, TRUE) || !valid(f)) stop("Missing or insecure operator profile.", call. = FALSE)
+    p <- jsonlite::read_json(f)
+    keys <- c("host", "bot", "owner", "input", "output")
+    if (!all(vapply(p[keys], utils::getFromNamespace(".terminal_string", "corteza"), FALSE))) {
+        stop("Incomplete local terminal profile.", call. = FALSE)
+    }
+    args <- c("start", p$host, p$bot, p$owner, args[[2L]], p$input, p$output)
+}
+if (length(args) != 7L || !args[1L] %in% c("start", "pane")) {
+    stop("Use start HOST BOT_MXID OWNER_MXID ROOM_ID INPUT_DIR OUTPUT_DIR.", call. = FALSE)
+}
+host <- args[[2L]]
+bot <- args[[3L]]
+owner <- args[[4L]]
+room <- args[[5L]]
+mxid <- "^@[^:[:space:][:cntrl:]]+:[^[:space:][:cntrl:]]+$"
+if (!grepl("^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$", host) || !grepl(mxid, bot) ||
+    !grepl(mxid, owner) || identical(owner, bot) || !grepl("^![^[:space:][:cntrl:]]+$", room)) {
+    stop("Invalid terminal host, identities or room.", call. = FALSE)
+}
+ns <- asNamespace("corteza")
+id <- ns$.terminal_id(bot, room)
+roots <- vapply(args[6:7], normalizePath, "", mustWork = TRUE)
+if (identical(roots[[1L]], roots[[2L]]) || !all(vapply(roots, ns$.terminal_path, FALSE, TRUE))) {
+    stop("Use two separate owner-only input and output directories.", call. = FALSE)
+}
+from <- file.path(roots[[1L]], id)
+to <- file.path(roots[[2L]], id)
+tmux <- function(argv) processx::run("tmux", argv, error_on_status = FALSE)
+pane_format <- "#{session_name} #{session_windows} #{window_panes} #{pane_id} #{pane_pid} #{pane_dead}"
+this <- sub("^--file=", "", grep("^--file=", commandArgs(), value = TRUE)[1L])
+if (identical(args[[1L]], "start")) {
+    for (path in c(from, to)) {
+        dir.create(path, mode = "0700", showWarnings = FALSE)
+        if (!ns$.terminal_path(path, TRUE)) stop("Insecure room endpoint.")
+    }
+    run <- c("new-session", "-d", "-s", id, "-e",
+             paste0("R_LIBS=", paste(.libPaths(), collapse = .Platform$path.sep)),
+             file.path(R.home("bin"), "Rscript"),
+             "--vanilla", normalizePath(this), "pane", args[2:7])
+    start <- tmux(run)
+    if (start$status == 0L) {
+        for (opt in c("prefix", "prefix2")) tmux(c("set-option", "-t", paste0("=", id), opt, "None"))
+        tmux(c("set-option", "-t", paste0("=", id), "mouse", "off"))
+    }
+    # Concurrent launches race only on tmux's session creation. Reuse a
+    # winner after its private, live heartbeat proves this exact pane.
+    mark <- file.path(from, "pane.json")
+    for (i in seq_len(50L)) {
+        live <- tmux(c("display-message", "-p", "-t", paste0("=", id, ":"), pane_format))
+        if (live$status != 0L) break
+        if (ns$.terminal_path(mark)) {
+            proof <- ns$job_read_file(mark)
+            age <- as.numeric(difftime(Sys.time(), file.mtime(mark), units = "secs"))
+            if (is.finite(age) && age >= 0 && age <= 20 &&
+                identical(proof$host, host) && identical(proof$owner, owner) &&
+                identical(proof$bot, bot) && identical(proof$room, room) &&
+                identical(proof$session, id) && ns$.terminal_string(proof$pane) &&
+                identical(trimws(live$stdout), paste(id, "1 1", proof$pane, proof$pid, "0"))) {
+                cat("Waiting for verified /rc in the enrolled room. Session ", id, "\n", sep = "")
+                quit(status = 0L)
+            }
+        }
+        Sys.sleep(0.1)
+    }
+    stop("No matching live room console was verified on this host.", call. = FALSE)
+}
+pane <- Sys.getenv("TMUX_PANE")
+if (!grepl("^%[0-9]+$", pane)) stop("The room console requires its own tmux pane.")
+verify <- function() {
+    proof <- tmux(c("display-message", "-p", "-t", pane, pane_format))
+    identical(proof$status, 0L) && identical(trimws(proof$stdout),
+                                             paste(id, "1 1", pane, Sys.getpid(), "0"))
+}
+ui_dir <- file.path(dirname(dirname(normalizePath(this))), "terminal")
+source(file.path(ui_dir, "room-console.R"), local = TRUE)
+geometry <- function() {
+    result <- tmux(c("display-message", "-p", "-t", pane,
+                     "#{pane_height} #{pane_width} #{cursor_x} #{pane_tty}"))
+    fields <- strsplit(trimws(result$stdout), " ", fixed = TRUE)[[1L]]
+    if (result$status != 0L || length(fields) != 4L) stop("Room console closed.")
+    list(size = pmax(c(3L, 1L), as.integer(fields[1:2])), x = as.integer(fields[3L]),
+         tty = fields[[4L]])
+}
+main <- function() {
+    mark <- file.path(from, "pane.json")
+    instance <- digest::digest(list(Sys.time(), Sys.getpid(), tempfile()), algo = "md5")
+    on.exit(unlink(mark), add = TRUE)
+    pulse <- function() ns$job_write_file(mark, list(bot = bot, owner = owner, room = room,
+                                       instance = instance, host = host, session = id,
+                                       pane = pane, pid = Sys.getpid()))
+    if (!verify()) stop("Wrong tmux target.")
+    dimensions <- geometry()
+    ui <- room_console(bot, owner, file.path(ui_dir, "room-editor.bash"),
+                       dimensions$size, dimensions$tty)
+    on.exit(ui$close(), add = TRUE)
+    token <- NULL
+    on.exit(ns$.terminal_purge(to, token, from), add = TRUE)
+    seq <- 0L
+    consumed <- 0L
+    last <- 0L
+    printed <- new.env(parent = emptyenv())
+    connected <- FALSE
+    show <- function(rows) {
+        for (r in rows) {
+            if (!ns$.terminal_string(r$id) || exists(r$id, printed, inherits = FALSE)) next
+            assign(r$id, TRUE, printed)
+            if (!ns$.terminal_string(r$text)) next
+            ui$message(r)
+        }
+    }
+    read_out <- function(path) {
+        if (!ns$.terminal_path(path)) return(NULL)
+        ns$job_read_file(path)
+    }
+    next_pulse <- 0
+    repeat {
+        now <- as.numeric(Sys.time())
+        if (now >= next_pulse) {
+            if (!verify()) stop("The tmux room pane changed.")
+            dimensions <- geometry()
+            ui$resize(dimensions$size, dimensions$x)
+            pulse()
+            next_pulse <- now + 3
+        }
+        file <- file.path(to, "active.json")
+        a <- read_out(file)
+        live <- identical(a$instance, instance) && identical(a$room, room) &&
+            identical(a$bot, bot) && identical(a$owner, owner) &&
+            is.numeric(a$expires) && now < a$expires &&
+            ns$.terminal_string(a$token) && grepl("^[0-9]{8}T[0-9]{6}-[0-9a-f]{8}$", a$token)
+        if (!is.null(token) && (!live || !identical(token, a$token))) {
+            ns$.terminal_purge(to, token, from)
+            token <- NULL
+            connected <- FALSE
+            ui$status("Disconnected · send /rc in the room")
+        }
+        # A long model call can pause polling. Keep the sequence until
+        # expiry, but refuse new input without a recent bot heartbeat.
+        age <- if (live) now - as.numeric(file.mtime(file)) else Inf
+        live <- live && isTRUE(age >= -1 && age < 15)
+        if (live) {
+            if (!identical(a$token, token)) {
+                path <- file.path(to, a$token, "history.json")
+                history <- read_out(path)
+                if (identical(history$token, a$token)) {
+                    token <- a$token
+                    unlink(path, expand = FALSE)
+                    seq <- 0L
+                    consumed <- 0L
+                    last <- 0L
+                    printed <- new.env(parent = emptyenv())
+                    show(history$rows)
+                    ui$status("Connected")
+                }
+            }
+            if (identical(token, a$token)) {
+                if (!connected) ui$status("Connected")
+                connected <- TRUE
+                while (isTRUE(consumed < a$seq) && consumed < seq) {
+                    consumed <- consumed + 1L
+                    packet <- file.path(from, sprintf("%s-%08d.json", token, consumed))
+                    unlink(packet, expand = FALSE)
+                }
+                repeat {
+                    path <- file.path(to, token, sprintf("%012.0f.json", last + 1L))
+                    delta <- read_out(path)
+                    if (is.null(delta)) break
+                    unlink(path, expand = FALSE)
+                    show(delta$rows)
+                    ui$status("Connected")
+                    last <- last + 1L
+                }
+            }
+        } else if (connected) {
+            connected <- FALSE
+            ui$status("Waiting for the room")
+        }
+        for (line in ui$read()) {
+            if (identical(line, "/detach")) return(invisible(NULL))
+            if (!nzchar(trimws(line))) next
+            if (!live || !identical(token, a$token)) {
+                ui$status("Send /rc in the room before sending a message")
+            } else if (nchar(line, type = "bytes") <= 8192L) {
+                ns$job_write_file(file.path(from, sprintf("%s-%08d.json", token, seq + 1L)),
+                                  list(token = token, text = line))
+                seq <- seq + 1L
+                ui$status("Queued for the room")
+            } else ui$status("Message exceeds 8192 bytes")
+        }
+        Sys.sleep(0.1)
+    }
+}
+main()
