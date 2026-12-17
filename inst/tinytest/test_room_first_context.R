@@ -6,6 +6,7 @@ local({
     ns <- asNamespace("corteza")
     root <- tempfile("first-question-")
     dir.create(root)
+    root <- normalizePath(root, winslash = "/", mustWork = TRUE)
     on.exit(unlink(root, recursive = TRUE), add = TRUE)
     Sys.setenv(CORTEZA_STATE_DIR = file.path(root, "state"),
                R_USER_CONFIG_DIR = file.path(root, "config"))
