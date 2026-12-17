@@ -13,6 +13,12 @@
     prefix <- paste0("(?i)^", word, "(?:[[:space:]]+|:[[:space:]]*)")
     suffix <- paste0("(?i)(?:\\r?\\n|,[ \\t]*)", word, "[[:space:]]*$")
     scope <- session$room_vault
+    if (is.null(scope)) return(NULL)
+    # A question like "vault search jazz" belongs to the model when
+    # the grant is read-only. Explicit save requests get a refusal.
+    if (!"vault_write" %in% scope$tools && !same &&
+        !grepl(paste0("(?i)^", word, ":"), body, perl = TRUE) &&
+        !grepl(suffix, body, perl = TRUE)) return(NULL)
     if (!isTRUE(event$encrypted) || !isTRUE(event$sender_verified) || is.null(scope) ||
         !identical(event$sender, scope$owner) || !"vault_write" %in% scope$tools ||
         !.room_vault_check(session)) {
@@ -34,6 +40,7 @@
                                           thread = event$thread, text = body)
         return(NULL)
     }
+    if (!nzchar(trimws(item))) return("Paste the link or thought, then type vault or pensar.")
     if (!isTRUE(scope$seal())) return("The private vault could not be verified.")
     result <- tryCatch(capture(item, scope$root), error = function(e) NULL)
     if (!.room_vault_check(session)) return("The private vault is unavailable.")

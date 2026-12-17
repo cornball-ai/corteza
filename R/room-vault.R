@@ -5,7 +5,9 @@
 .room_vault_scope <- function(hook, owner = NULL, workspace = NULL) {
     if (!is.function(hook)) return(NULL)
     tryCatch({
-        pair <- if ("workspace" %in% names(formals(hook))) hook(owner, workspace) else hook()
+        pair <- if ("workspace" %in% names(formals(hook))) {
+            hook(owner = owner, workspace = workspace)
+        } else hook()
         root <- function(x) {
             is.character(x) && length(x) == 1L && !is.na(x) && nzchar(x) &&
                 dir.exists(x) && identical(x, normalizePath(x, winslash = "/", mustWork = TRUE))
@@ -16,8 +18,10 @@
             identical(pair$vault, dirname(pair$vault)) ||
             identical(pair$vault, normalizePath("~", winslash = "/")) ||
             .path_within(pair$instance, pair$vault)) return(NULL)
+        mode <- pair[["read_only"]]
+        if (!is.null(mode) && !identical(mode, TRUE) && !identical(mode, FALSE)) return(NULL)
         scope <- list(instance = pair$instance, vault = pair$vault)
-        if (isTRUE(pair$read_only)) {
+        if (isTRUE(mode)) {
             if (!root(pair$archive) || identical(pair$archive, dirname(pair$archive)) ||
                 .path_within(pair$instance, pair$archive)) return(NULL)
             scope$read_only <- TRUE

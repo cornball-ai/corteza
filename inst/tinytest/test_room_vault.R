@@ -68,6 +68,19 @@ local({
     expect_true(bind(callback = scoped))
     expect_identical(tools(), c("vault_search", "vault_read"))
     expect_false("vault_write" %in% s$room_vault$tools)
+    restricted <- ns$.make_tool_handler(s, function(...) stop("generic executor called"))
+    for (name in c("vault_write", "write_file", "run_r", "bash")) {
+        expect_true(grepl("unavailable", restricted(name, list())))
+    }
+    for (bad in list("TRUE", 1L, NA, c(TRUE, FALSE))) {
+        expect_null(ns$.room_vault_scope(function() c(hook(), list(read_only = bad))))
+    }
+    expect_null(ns$.room_vault_scope(function() c(hook(), list(read_only = TRUE))))
+    bound <- function(workspace, owner) {
+        if (identical(workspace, instance) && identical(owner, cfg$operators))
+            list(instance = instance, vault = vault, read_only = TRUE, archive = vault)
+    }
+    expect_true(ns$.room_vault_scope(bound, cfg$operators, instance)$read_only)
     expect_true(bind())
     expect_identical(tools(), allowed)
     expect_true(ns$.session_web_search(s))

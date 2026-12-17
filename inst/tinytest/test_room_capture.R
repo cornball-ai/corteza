@@ -22,7 +22,11 @@ local({
     expect_null(send("An item in one thread", thread = "a"))
     expect_true(startsWith(send("vault", thread = "b"), "Paste"))
     expect_true(startsWith(send("vault", verified = FALSE), "Saving requires"))
+    expect_true(startsWith(send("vault: "), "Paste"))
     s$room_vault$tools <- "vault_read"
+    expect_null(send("vault search jazz"))
     expect_true(startsWith(send("vault: no write"), "Saving requires"))
+    s$room_vault <- NULL
+    expect_null(send("pensar is slow today"))
     expect_equal(filed, c("Some words about the vault.", "www.example.com", "Here's my thought..."))
 })

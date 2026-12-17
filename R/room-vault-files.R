@@ -103,17 +103,23 @@
     needle <- tolower(trimws(query))
     if (requireNamespace("pensar", quietly = TRUE) &&
         "recall_search" %in% getNamespaceExports("pensar")) {
-        hits <- getExportedValue("pensar", "recall_search")(query, root)
+        hits <- tryCatch(getExportedValue("pensar", "recall_search")(query, root),
+                         error = function(e) NULL)
         # The room excludes additional files such as indexes and agent
         # instructions, even if the search provider returns them.
-        allowed <- vapply(hits$path, function(path) tryCatch({
-            .room_vault_path(root, .room_vault_parts(path))
-            TRUE
-        }, error = function(e) FALSE), logical(1))
-        hits <- utils::head(hits[allowed, , drop = FALSE], 16L)
-        if (!nrow(hits)) return("No matching vault pages.")
-        return(paste(sprintf("%s  L%d  %s", hits$path, hits$line,
-                             substr(hits$excerpt, 1L, 241L)), collapse = "\n"))
+        if (is.data.frame(hits) && is.character(hits$path) && is.integer(hits$line) &&
+            is.character(hits$excerpt) && !anyNA(hits) && all(hits$line >= 1L)) {
+            if (!nrow(hits)) return("No matching vault pages.")
+            hits <- utils::head(hits, 16L)
+            allowed <- vapply(hits$path, function(path) tryCatch({
+                .room_vault_path(root, .room_vault_parts(path))
+                TRUE
+            }, error = function(e) FALSE), logical(1))
+            if (all(allowed)) {
+                return(paste(sprintf("%s  L%d  %s", hits$path, hits$line,
+                                     substr(hits$excerpt, 1L, 241L)), collapse = "\n"))
+            }
+        }
     }
     paths <- c("wiki", "raw")
     hits <- character()
