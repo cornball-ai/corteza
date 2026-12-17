@@ -10,16 +10,12 @@
     # Standalone word, a command prefix, or the last line after a paste.
     word <- "(?:vault|pensar)"
     same <- grepl(paste0("(?i)^", word, "$"), trimws(body), perl = TRUE)
-    prefix <- paste0("(?i)^", word, "(?:[[:space:]]+|:[[:space:]]*)")
+    # Require punctuation before inline text. "vault search ..." is a question.
+    prefix <- paste0("(?i)^", word, ":[[:space:]]*")
     suffix <- paste0("(?i)(?:\\r?\\n|,[ \\t]*)", word, "[[:space:]]*$")
     scope <- session$room_vault
     if (is.null(scope)) return(NULL)
-    # A question like "vault search jazz" belongs to the model when
-    # the grant is read-only. Explicit save requests get a refusal.
-    if (!"vault_write" %in% scope$tools && !same &&
-        !grepl(paste0("(?i)^", word, ":"), body, perl = TRUE) &&
-        !grepl(suffix, body, perl = TRUE)) return(NULL)
-    if (!isTRUE(event$encrypted) || !isTRUE(event$sender_verified) || is.null(scope) ||
+    if (!isTRUE(event$encrypted) || !isTRUE(event$sender_verified) ||
         !identical(event$sender, scope$owner) || !"vault_write" %in% scope$tools ||
         !.room_vault_check(session)) {
         if (same || grepl(prefix, body, perl = TRUE) || grepl(suffix, body, perl = TRUE))
