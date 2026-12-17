@@ -659,7 +659,7 @@ if (nzchar(bin)) {
     eval(defs[[1L]], envir = cli)
     cli$color <- list(yellow = "", reset = "", cyan = "", dim = "")
     replies <- character()
-    cli$cli_read_line <- function(prompt_str = "> ") {
+    cli$cli_approval_line <- function(prompt_str = "> ") {
         if (!length(replies)) {
             return("3")
         }

@@ -721,7 +721,7 @@ local({
         cli$color <- list(yellow = "", reset = "", cyan = "", dim = "")
         prompts <- 0L
         replies <- character()
-        cli$cli_read_line <- function(prompt_str = "> ") {
+        cli$cli_approval_line <- function(prompt_str = "> ") {
             prompts <<- prompts + 1L
             if (!length(replies)) {
                 # Asked when no answer was expected: deny, and let the
@@ -855,7 +855,7 @@ local({
             run$commandArgs <- function(...) args
             run$getwd <- function() proj
             run$isatty <- function(con) tty
-            run$cli_read_line <- function(prompt_str = "> ") {
+            run$cli_approval_line <- function(prompt_str = "> ") {
                 cat(prompt_str, "\n")
                 reply
             }

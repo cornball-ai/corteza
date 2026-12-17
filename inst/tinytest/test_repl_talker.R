@@ -352,7 +352,7 @@ local({
         cli <- new.env(parent = globalenv())
         eval(defs[[1L]], envir = cli)
         cli$color <- list(yellow = "", reset = "", cyan = "", dim = "")
-        cli$cli_read_line <- function(prompt_str = "> ") {
+        cli$cli_approval_line <- function(prompt_str = "> ") {
             stop("the session's own prompt is not asked here")
         }
         s$approval_cb <- cli$cli_approval_cb(ctx$cwd)
