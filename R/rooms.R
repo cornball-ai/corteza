@@ -2708,7 +2708,9 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
             next
         }
 
-        if (!is.null(res$messages[[i]]$raw$content[["ai.cornball.first_prompt_model"]])) {
+        raw <- res$messages[[i]]$raw
+        if (is.list(raw) && is.list(raw$content) &&
+            !is.null(raw$content[["ai.cornball.first_prompt_model"]])) {
             failure <- .room_opening_model(chat_now(), cfg, session, res$messages[[i]], self_id)
             if (!is.null(failure)) {
                 id <- tryCatch(bot_reply_send(chat_now(), m$channel, failure, thread = m$thread),
@@ -3003,35 +3005,33 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
             s
         })
         session$context_edit_events <- list()
-        # A capture creates no model request. Do not consume the one-time
-        # context marker for it. Thread captures still require archive proof.
-        saved <- if (is.null(m$thread)) {
-            .room_capture_message(hooks$vault_capture, session, res$messages[[i]])
-        }
-        session$room_first_context <- if (!is.null(saved)) NULL else if (is.null(m$thread)) {
-            .room_first_context(session, hooks$first_turn_context, chat_now(), cfg,
-                                res$messages[[i]], self_id)
-        } else {
+        # Thread captures require the same archive proof as model calls.
+        session$room_first_context <- if (!is.null(m$thread)) {
             .room_private_thread(session, hooks$thread_context, chat_now(), res$messages[[i]], self_id)
         }
-        vault_check <- session$room_vault_check
         .room_media_bind(session, cfg, chat_now, sender, m$channel, m$thread)
         ingest_content <- .room_image_followup(session, chat_now(), cfg, self_id, m, ingest_content)
         reply <- tryCatch(rooms_with_activity(session, chat, m$channel, function() {
             .audit_with_origin(session, list(kind = "matrix", event_id = m$id,
                     room = m$channel, thread = m$thread, requester = sender),
                                {
-                                   if (!is.null(m$thread)) {
-                                       saved <- .room_capture_message(hooks$vault_capture, session,
-                                           res$messages[[i]])
-                                   }
-                                   if (is.null(saved)) bot_run_turn_in_cwd(ingest_content, session)
-                                   else {
+                                   saved <- .room_capture_message(hooks$vault_capture, session,
+                                       res$messages[[i]])
+                                   if (!is.null(saved)) {
                                        session$last_turn_audit <- NULL
                                        saved
+                                   } else {
+                                       if (is.null(m$thread)) {
+                                           session$room_first_context <- .room_first_context(
+                                               session, hooks$first_turn_context, chat_now(), cfg,
+                                               res$messages[[i]], self_id)
+                                       }
+                                       bot_run_turn_in_cwd(ingest_content, session)
                                    }
                                })
         }, cfg = cfg, thread = m$thread, run_id = m$id), finally = {
+            # Keep the final guard, including the first turn's lifecycle check.
+            vault_check <- session$room_vault_check
             session$job_handoff <- NULL
             session$job_resume <- NULL
             session$ask_room <- NULL
@@ -3468,7 +3468,8 @@ bot_cwd_unavailable <- function(dir) {
 #'     by the operator for this bot. Requires a registered instance vault.
 #'     \code{topic} is the opening message. Return NULL or a list with optional
 #'     strings \code{instructions} and \code{summaries}. These go to the model
-#'     for this turn only. Backfill never calls the hook.}
+#'     for this turn only. The hook runs at most once per room, even if it
+#'     fails. The adapter must support complete history. Backfill skips it.}
 #'   \item{\code{thread_context(chat, room_id, thread_root)}}{Called once
 #'     per thread session before its first reply. Returns
 #'     \code{list(segment, vault, kind)} naming the archived
@@ -3476,7 +3477,11 @@ bot_cwd_unavailable <- function(dir) {
 #'     nothing; \code{vault} is the file's path, vault-relative or
 #'     absolute. With \code{kind = "summary"} the file is a summary, and
 #'     the session is seeded with its start, said to be one; otherwise
-#'     it is a transcript, and the session is seeded with its tail.}
+#'     it is a transcript, and the session is seeded with its tail.
+#'     For Matrix, supply a trusted \code{legacy_root} and a path under
+#'     \code{raw/matrix/}. For a private archive supply \code{private = TRUE},
+#'     \code{owner} and \code{bot} with a path under \code{raw/conversations/}.
+#'     Each private turn rechecks the hook and the encrypted thread relation.}
 #'   \item{\code{on_message(chat, cfg, room_id, message, session,
 #'     backfill)}}{The host's first refusal on each message from someone
 #'     else, for a host that answers some rooms itself. Called once per

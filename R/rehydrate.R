@@ -43,11 +43,8 @@ bot_thread_context <- function(thread_context, chat, room_id, thread_root) {
     if (!is.null(ctx$legacy_root)) {
         if (is.null(.room_legacy_file(ctx$legacy_root, ref))) return(NULL)
         result$legacy_root <- ctx$legacy_root
-    } else if (inherits(chat, "chat_matrix") &&
-               isNamespace(topenv(environment(thread_context))) &&
-               identical(as.character(getNamespaceName(topenv(environment(thread_context)))),
-                         "cerebelo")) {
-        # Older instances returned untrusted Matrix state wholesale.
+    } else if (inherits(chat, "chat_matrix")) {
+        # Never resolve a path from room state without a host-supplied root.
         return(NULL)
     }
     result

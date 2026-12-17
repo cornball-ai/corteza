@@ -98,8 +98,9 @@ local({
     expect_true("first_turn_context" %in% corteza::bot_hook_names())
     expect_equal(poll(message("$setup", "/model fixture ollama")), 1L)
     menu <- ns$bot_model_content(ns$bot_sessions_list(sessions)[[1L]], cfg)[["ai.cornball.model"]]
-    supported <- "require_complete" %in% names(formals(
-        getFromNamespace("chat_history.chat_matrix", "chat.api")))
+    method <- tryCatch(utils::getFromNamespace("chat_history.chat_matrix", "chat.api"),
+                       error = function(e) NULL)
+    supported <- is.function(method) && "require_complete" %in% names(formals(method))
     expect_identical(isTRUE(menu$first_prompt_model), supported)
     expect_equal(calls, 0L)
     opening <- message("$first", "My first question", first = TRUE)

@@ -2,6 +2,8 @@ source("isolate.R", local = TRUE)
 local({
     ns <- asNamespace("corteza")
     root <- tempfile()
+    dir.create(root)
+    root <- normalizePath(root, winslash = "/")
     dir.create(file.path(root, "raw", "conversations"), recursive = TRUE)
     dir.create(file.path(root, "wiki"))
     on.exit(unlink(root, recursive = TRUE), add = TRUE)
@@ -54,6 +56,12 @@ local({
     path <- file.path(root, "raw", "matrix", "example.md")
     writeLines("Public legacy fixture", path)
     expect_identical(ns$.room_legacy_file(root, "raw/matrix/example.md"), path)
+    matrix_chat <- structure(list(), class = "chat_matrix")
+    legacy <- list(segment = room, vault = "raw/matrix/example.md")
+    lookup <- function(...) legacy
+    expect_null(ns$bot_thread_context(lookup, matrix_chat, room, thread))
+    legacy$legacy_root <- root
+    expect_identical(ns$bot_thread_context(lookup, matrix_chat, room, thread)$legacy_root, root)
     for (bad in c(path, "raw/matrix/../conversations/private.md", "./raw/matrix/example.md",
                   "raw/matrix/sub/example.md", "raw/matrix/example.md\n")) {
         expect_null(ns$.room_legacy_file(root, bad))
@@ -95,4 +103,13 @@ local({
     expected <- c(old, list(list(role = "user", content = args$prompt), tool))
     expect_identical(result$history, expected)
     expect_identical(heard, list(expected, expected))
+    expect_error(ns$.room_first_call(args, data, function(x) list(history = old)),
+                 "Unexpected provider history")
+    expect_null(ns$.room_first_call(args, data, function(x) list(history = NULL))$history)
+    args$checkpoint_callback <- function(h, context) NULL
+    result <- ns$.room_first_call(args, data, function(x) {
+        x$checkpoint_callback(x$history, list())
+        list(history = x$history)
+    })
+    expect_identical(result$history, old)
 })

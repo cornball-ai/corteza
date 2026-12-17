@@ -128,7 +128,8 @@ The optional hooks are:
     by the operator for this bot. Requires a registered instance vault.
     \code{topic} is the opening message. Return NULL or a list with optional
     strings \code{instructions} and \code{summaries}. These go to the model
-    for this turn only. Backfill never calls the hook.}
+    for this turn only. The hook runs at most once per room, even if it
+    fails. The adapter must support complete history. Backfill skips it.}
   \item{\code{thread_context(chat, room_id, thread_root)}}{Called once
     per thread session before its first reply. Returns
     \code{list(segment, vault, kind)} naming the archived
@@ -136,7 +137,11 @@ The optional hooks are:
     nothing; \code{vault} is the file's path, vault-relative or
     absolute. With \code{kind = "summary"} the file is a summary, and
     the session is seeded with its start, said to be one; otherwise
-    it is a transcript, and the session is seeded with its tail.}
+    it is a transcript, and the session is seeded with its tail.
+    For Matrix, supply a trusted \code{legacy_root} and a path under
+    \code{raw/matrix/}. For a private archive supply \code{private = TRUE},
+    \code{owner} and \code{bot} with a path under \code{raw/conversations/}.
+    Each private turn rechecks the hook and the encrypted thread relation.}
   \item{\code{on_message(chat, cfg, room_id, message, session,
     backfill)}}{The host's first refusal on each message from someone
     else, for a host that answers some rooms itself. Called once per
