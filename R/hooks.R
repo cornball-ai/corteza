@@ -10,7 +10,7 @@
 # history, and every message is the bot's to answer.
 
 BOT_HOOK_NAMES <- c("on_clear", "thread_context", "on_message", "on_archive",
-                    "instance_vault", "vault_capture")
+                    "instance_vault", "first_turn_context", "vault_capture")
 
 #' Host callbacks supported by the Matrix bot
 #' @return Character vector of callback names accepted in the bot's hooks list.

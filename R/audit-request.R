@@ -52,7 +52,11 @@
             event$serialized_request <- NULL
             event$request_ts <- event$ts
             if (identical(phase, "start")) {
-                event$manifest <- .audit_request_manifest(audit, text)
+                event$manifest <- if (is.null(session$room_first_context)) {
+                    .audit_request_manifest(audit, text)
+                } else {
+                    list(status = "omitted", reason = "private_first_turn_context")
+                }
                 event$journal <- .audit_journal_position(session)
             } else {
                 usage <- .audit_usage(event$raw_usage, event$provider,
