@@ -167,8 +167,7 @@ bot_is_rc_command <- function(body) identical(trimws(body), "/rc")
 .terminal_reply <- function(session, cfg, chat, m, bot) {
     if (!isTRUE(m$encrypted) || !isTRUE(m$sender_verified) ||
         !m$sender %in% bot_operators(cfg)) return(NULL)
-    supports <- tryCatch("content" %in% names(formals(utils::getFromNamespace(
-        "chat_send.chat_matrix", "chat.api"))), error = function(e) FALSE)
+    supports <- tryCatch(.room_content_supported(chat), error = function(e) FALSE)
     if (is.null(m$thread)) .terminal_close(session)
     proposal <- if (supports && is.null(m$thread)) {
         tryCatch(.terminal_available(cfg, chat, m, bot), error = function(e) NULL)

@@ -131,7 +131,9 @@ if (identical(Sys.info()[["sysname"]], "Linux")) local({
     expect_null(ns$.terminal_available(cfg, chat, m, bot))
     ns$job_write_file(file.path(from, "pane.json"), list(session = id, room = room, bot = bot,
         owner = owner, instance = strrep("f", 32L), host = "fixture"))
-    patch("chat_send.chat_matrix", function(..., content) stop("unexpected dispatch"))
+    # The fake transport implements structured sends even on older chat.api.
+    # Keep the installed Matrix method and its S3 registration intact.
+    patch(".room_content_supported", function(chat) TRUE, "corteza")
     ack <- "error"
     acknowledge <- function(..., content) {
         stopifnot(identical(content$ai.cornball.terminal$status, "ready"),
