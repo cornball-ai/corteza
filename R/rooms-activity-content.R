@@ -38,6 +38,7 @@ rooms_activity_record <- function(event) {
     if (!identical(kind, "start")) {
         record$tool <- list(
                             tool = tool, category = rooms_activity_category(tool),
+                            call_id = call$call_id,
                             success = isTRUE(event$success), refused = kind %in% c("deny",
                 "declined"),
                             added = event$diff$added %||% 0L, removed = event$diff$removed %||% 0L,
@@ -148,12 +149,22 @@ rooms_activity_frame <- function(acc) {
     }
     repeat {
         frame <- render(items)
+        blocks <- lapply(items, .room_agentteams_block)
+        if (length(items) < total) {
+            blocks <- c(list(list(type = "text", text = "Earlier activity omitted from this preview.",
+                                  isStreaming = FALSE)), blocks)
+        }
+        frame$content <- .room_agentteams_run(blocks, acc$run_id, progress = TRUE)
         # Matrix replacements carry the content twice (outer fallback and
         # m.new_content). Count JSON escaping too, leaving room for that copy
         # and the event envelope under the transport's 64 KiB ceiling.
-        encoded <- jsonlite::toJSON(list(body = frame$text, formatted_body = frame$html),
+        encoded <- jsonlite::toJSON(c(list(body = frame$text, formatted_body = frame$html), frame$content),
                                     auto_unbox = TRUE)
-        if (nchar(encoded, type = "bytes") < 24000L || length(items) <= 1L) {
+        if (nchar(encoded, type = "bytes") < 24000L) {
+            return(frame)
+        }
+        if (length(items) <= 1L) {
+            frame$content <- list(org.agentteams.progress_only = TRUE)
             return(frame)
         }
         items <- items[-1L]

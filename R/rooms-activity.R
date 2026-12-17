@@ -140,9 +140,11 @@ rooms_activity_live <- function(chat) {
 # message instead of a stale one, which is the whole difference between
 # a summary and a lie.
 rooms_with_activity <- function(session, chat, channel, expr, cfg = NULL,
-                                thread = NULL) {
+                                thread = NULL, run_id = NULL) {
     acc <- rooms_activity_new()
     acc$session <- session
+    acc$notification_cfg <- cfg
+    acc$run_id <- run_id
     acc$detail <- isTRUE(cfg$activity_detail)
     acc$thread <- thread
     before <- session$on_tool
@@ -297,22 +299,28 @@ rooms_activity_flush <- function(acc, chat, channel, now = Sys.time(),
         return(invisible(FALSE))
     }
     html <- frame$html
+    frame$content <- .room_progress_content(frame$content, chat, channel, acc$notification_cfg)
     ok <- tryCatch({
         # The plain fallback keeps the same commentary and previews for
         # clients that cannot render the disclosure blocks.
         if (is.null(acc$message_id)) {
             send <- send %||% chat.api::chat_send
             id <- .audit_delivery(channel, text,
-                                  send(chat, channel, text, markup = "plain", rich = html,
-                                       kind = "notice", thread = acc$thread), thread = acc$thread,
+                                  .room_send(send, chat, channel, text, markup = "plain", rich = html,
+                                       kind = "notice", thread = acc$thread,
+                                       content = frame$content, mentions = character()),
+                                  thread = acc$thread,
                                   rich = html, session = acc$session, ref = acc$audit)
             acc$message_id <- bot_event_id(id)
             if (is.null(acc$message_id)) return(invisible(FALSE))
         } else {
             edit <- edit %||% chat.api::chat_edit
             id <- .audit_delivery(channel, text,
-                                  edit(chat, channel, acc$message_id, text, markup = "plain",
-                                       rich = html, kind = "notice"), operation = "edit",
+                                  .room_send(edit, chat, channel, acc$message_id, text, markup = "plain",
+                                       edit = TRUE,
+                                       rich = html, kind = "notice", content = frame$content,
+                                       mentions = character()),
+                                  operation = "edit",
                                   event_id = acc$message_id, thread = acc$thread, rich = html,
                                   session = acc$session, ref = acc$audit)
             if (identical(id, FALSE) || is.null(id)) return(invisible(FALSE))

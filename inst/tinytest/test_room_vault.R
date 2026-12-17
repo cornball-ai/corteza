@@ -33,15 +33,17 @@ local({
     info <- function(room) list(id = room, audience = list(room_type = "", join_rule = "invite",
         history_visibility = "joined", membership = members, third_party_invites = character()))
     sent <- character()
+    record <- function(text) {
+        sent <<- c(sent, text)
+        paste0("$sent", length(sent))
+    }
     chat <- ns$bot_chat_client(cfg, save_cursor = FALSE,
         .members = function(...) names(members)[members == "join"],
         .info = function(...) list(), .get_state = function(...) NULL,
         .state = function(...) "$state", .read = function(...) TRUE,
         .typing = function(...) TRUE,
-        .send = function(client, text, ...) {
-            sent <<- c(sent, text)
-            paste0("$sent", length(sent))
-        })
+        .send = function(client, text, ...) record(text),
+        .rich = function(session, room_id, body, ...) record(body))
     patched <- list()
     patch <- function(name, fn, pkg = "corteza") {
         patched[[length(patched) + 1L]] <<- list(name, get(name, asNamespace(pkg)), pkg)

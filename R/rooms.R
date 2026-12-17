@@ -363,9 +363,14 @@ bot_send <- function(text, room_id = NULL, msgtype = "m.text",
 # Returns the event id, or NULL when the homeserver reported none, which
 # is what every caller tests for.
 bot_reply_send <- function(chat, room_id, text, markdown = FALSE,
-                           thread = NULL, session = NULL, audit = NULL) {
+                           thread = NULL, session = NULL, audit = NULL,
+                           run_id = NULL, task_report = FALSE, progress_content = NULL) {
     generated <- text
     text <- .redact_text(text, c(.chat_secrets(chat), session$secret_values))
+    content <- if (!is.null(run_id) || isTRUE(task_report)) {
+        .room_agentteams_text(text, run_id, report = isTRUE(task_report),
+                              markdown = markdown, encrypted = isTRUE(chat$e2ee))
+    }
     # A reply to a threaded message goes back into its thread, and only
     # where the transport can carry one: chat_send() refuses a threaded
     # send it cannot route, so asking first is what keeps a reply in an
@@ -379,9 +384,12 @@ bot_reply_send <- function(chat, room_id, text, markdown = FALSE,
             thread <- NULL
         }
     }
-    bot_event_id(.audit_delivery(room_id, text, chat.api::chat_send(chat, room_id, text,
+    bot_event_id(.audit_delivery(room_id, text, .room_send(chat.api::chat_send, chat, room_id, text,
                 markup = bot_markup(markdown),
-                thread = thread), session = session, thread = thread,
+                thread = thread, content = if (is.null(progress_content)) content else progress_content,
+                kind = if (is.null(progress_content)) "message" else "notice",
+                mentions = if (isTRUE(task_report) || !is.null(progress_content)) character()),
+                session = session, thread = thread,
                                  ref = audit, generated = generated))
 }
 
@@ -2389,6 +2397,7 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
     # "Were we addressed" is asked of the adapter here, once per message,
     # while the contract's own chat_message is still in hand. Below this
     # line there are only corteza records, and the answer travels on them.
+    res$messages <- Filter(function(m) !.room_agentteams_observation(m), res$messages)
     msgs <- lapply(res$messages, function(m) {
         bot_msg_record(m, addressed = chat.api::chat_addressed(chat, m))
     })
@@ -2491,11 +2500,12 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
         # from known bot accounts always require a mention.
         now <- Sys.time()
         sender <- m$sender %||% ""
+        human_sender <- nzchar(sender) && !(sender %in% bots)
         engaged <- session$engaged %||% list()
-        # A message that mentions others but not us is the sender turning
-        # away from the bot; close their window.
-        if (nzchar(sender) && length(m$mentions) &&
-            !(self_id %in% unlist(m$mentions))) {
+        # A reply to one's own upload can include a self-mention. Only
+        # addressing another participant without us closes the window.
+        others <- setdiff(unlist(m$mentions), sender)
+        if (human_sender && length(others) && !(self_id %in% others)) {
             engaged[[sender]] <- NULL
             session$engaged <- engaged
         }
@@ -2543,7 +2553,7 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
         # Passing the gate is an exchange: open or refresh this human's
         # engagement window so a back-and-forth keeps flowing without a
         # reply or mention on every message.
-        if (nzchar(sender) && !(sender %in% bots)) {
+        if (human_sender) {
             engaged[[sender]] <- now
             session$engaged <- engaged
         }
@@ -2986,7 +2996,7 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
             .audit_with_origin(session, list(kind = "matrix", event_id = m$id,
                     room = m$channel, thread = m$thread, requester = sender),
                                bot_run_turn_in_cwd(ingest_content, session))
-        }, cfg = cfg, thread = m$thread), finally = {
+        }, cfg = cfg, thread = m$thread, run_id = m$id), finally = {
             session$job_handoff <- NULL
             session$job_resume <- NULL
             session$ask_room <- NULL
@@ -3016,10 +3026,15 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
         sent_id <- tryCatch(
                             bot_reply_send(chat, m$channel, reply,
                 markdown = TRUE, thread = m$thread, session = session,
-                audit = session$last_turn_audit),
+                audit = session$last_turn_audit, run_id = m$id),
                             error = function(e) NULL
         )
         if (!is.null(sent_id)) {
+            # A long turn can consume the entire window before the human
+            # has seen the answer. Give them five minutes after delivery.
+            if (human_sender) {
+                session$engaged[[sender]] <- Sys.time()
+            }
             session$seen_event_ids <- bot_remember_event(
                 session$seen_event_ids, sent_id
             )
@@ -3157,13 +3172,15 @@ bot_backfill_room <- function(chat, sessions, cfg, rid, msgs, ids, self_id,
     # Membership is not fetched during backfill, so multi-human is
     # inferred from the distinct human senders in this window.
     room_bots <- bot_known_bots(cfg, self_id)
+    observations <- vapply(msgs, .room_agentteams_observation, logical(1), backfill_as = self_id)
     human_senders <- setdiff(
-                             unique(vapply(msgs, function(m) m$sender %||% "", character(1))),
+                             unique(vapply(msgs[!observations], function(m) m$sender %||% "", character(1))),
                              c(room_bots, "")
     )
     multi_human <- length(human_senders) > 1L
     added <- 0L
     for (i in seq_along(msgs)) {
+        if (observations[[i]]) next
         m <- msgs[[i]]
         # Only ordinary messages carry a turn. chat_history() has
         # already dropped the msgtypes the contract has no word for,

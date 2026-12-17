@@ -57,6 +57,8 @@ bot_job_progress <- function(chat, cfg, session, job, records = list(),
             return(invisible(NULL))
         }
         acc <- rooms_activity_new()
+        acc$run_id <- job$id
+        acc$notification_cfg <- cfg
         acc$session <- session
         acc$detail <- isTRUE(cfg$activity_detail)
         acc$thread <- destination$thread

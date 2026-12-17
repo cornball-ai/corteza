@@ -19,14 +19,16 @@ local({
     rule <- "invite"
     sent <- list()
     fail <- FALSE
+    record <- function(room, text) {
+        if (fail) stop("fixture send failure")
+        sent[[length(sent) + 1L]] <<- list(room = room, text = text)
+        paste0("$sent", length(sent))
+    }
     chat <- ns$bot_chat_client(cfg, save_cursor = FALSE,
         .members = function(...) members,
         .get_state = function(...) list(join_rule = rule),
-        .send = function(client, text, room = NULL, ...) {
-            if (fail) stop("fixture send failure")
-            sent[[length(sent) + 1L]] <<- list(room = room, text = text)
-            paste0("$sent", length(sent))
-        })
+        .send = function(client, text, room = NULL, ...) record(room, text),
+        .rich = function(session, room_id, body, ...) record(room_id, body))
     make <- function(room) {
         s <- corteza::new_session("matrix")
         s$job_owner <- cfg$user_id
