@@ -82,7 +82,8 @@ The optional hooks are:
     To grant access by workspace, define \code{instance_vault(owner, workspace)}.
     The workspace is the bound directory or NULL in an unbound room.
     Return NULL to deny access. Include \code{read_only = TRUE} and an
-    \code{archive} directory to grant search and read access only.}
+    \code{archive} directory to grant search and read access only.
+    A grant replaces the project tools with vault tools for the turn.}
   \item{\code{on_archive(chat, cfg, room_id, archive)}}{Called with
     each range of a room's or thread's conversation that nothing has
     filed yet: at \code{/clear}, at a flush
@@ -117,8 +118,11 @@ The optional hooks are:
     reported and treated as none: archive-and-reset is the critical
     path.}
   \item{\code{vault_capture(text, vault)}}{Optional explicit capture in
-    a verified private writable vault conversation. Returns the relative
-    path of the saved article or note.}
+    a verified private writable vault conversation. Use \code{vault} or
+    \code{pensar} alone after a message, after a comma or newline at the
+    end of a message, or with a colon before the text to save.
+    Return a path under \code{raw/articles/} with a basename made of
+    lowercase ASCII letters, digits, dots or hyphens and suffix \code{.md}.}
   \item{\code{first_turn_context(chat, room_id, sender, topic)}}{Private
     context for the first model turn in an encrypted conversation created
     by the operator for this bot. Requires a registered instance vault.
