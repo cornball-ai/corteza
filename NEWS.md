@@ -1,3 +1,8 @@
+# corteza 0.8.1.2
+
+* The terminal can pass context with the first message and tell Herdr
+  when it is idle, working or waiting for approval.
+
 # corteza 0.8.1.1
 
 * Matrix bots can advertise their model choices and change the reply
