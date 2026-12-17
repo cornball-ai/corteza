@@ -2060,7 +2060,8 @@ Use private temporary storage for both directories. They briefly hold decrypted
 text. The console discards messages after display and inputs after acknowledgement
 or disconnect. A crash can leave files behind. Terminal scrollback retains text.
 
-The pane waits for a verified `/rc` before it can display or submit anything.
+The pane waits for a verified `/rc` and acknowledgement of the ready reply.
+The bot rechecks the room and pane before releasing any conversation text.
 It shows verified encrypted messages from the latest 100 events after the last
 clear. A missing history position ends the session. The bot checks that the room
 is an invite-only two-person room with

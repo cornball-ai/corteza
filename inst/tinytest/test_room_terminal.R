@@ -128,10 +128,33 @@ if (identical(Sys.info()[["sysname"]], "Linux")) local({
         stopifnot(identical(limit, 100L), isTRUE(require_complete))
         list(messages = rows, complete = TRUE, cursor = "older")
     })
-    expect_null(ns$.terminal_available(s, cfg, chat, m, bot))
+    expect_null(ns$.terminal_available(cfg, chat, m, bot))
     ns$job_write_file(file.path(from, "pane.json"), list(session = id, room = room, bot = bot,
         owner = owner, instance = strrep("f", 32L), host = "fixture"))
-    expect_identical(ns$.terminal_available(s, cfg, chat, m, bot)$status, "ready")
+    patch("chat_send.chat_matrix", function(..., content) stop("unexpected dispatch"))
+    ack <- "error"
+    acknowledge <- function(..., content) {
+        stopifnot(identical(content$ai.cornball.terminal$status, "ready"),
+                  is.null(s$operator_terminal))
+        if (identical(ack, "error")) stop("ready reply failed")
+        if (identical(ack, "changed")) members["@another:example.invalid"] <<- "join"
+        ack
+    }
+    patch("chat_send", acknowledge)
+    request <- function() ns$.terminal_reply(s, cfg, chat, m, bot)
+    expect_error(request(), "ready reply failed")
+    expect_length(list.files(to), 0L)
+    ack <- NULL
+    expect_null(request())
+    expect_null(s$operator_terminal)
+    expect_length(list.files(to), 0L)
+    ack <- "changed"
+    expect_identical(request(), ack)
+    expect_null(s$operator_terminal)
+    expect_length(list.files(to), 0L)
+    members <- members[c(bot, owner)]
+    ack <- "$ready"
+    expect_identical(request(), ack)
     token <- s$operator_terminal$token
     view <- file.path(to, token)
     history <- ns$job_read_file(file.path(view, "history.json"))
@@ -165,14 +188,15 @@ if (identical(Sys.info()[["sysname"]], "Linux")) local({
     expect_length(list.files(view), 0L)
     expect_identical(ns$job_read_file(file.path(to, "active.json"))$status, "closed")
     members <- members[c(bot, owner)]
-    expect_identical(ns$.terminal_available(s, cfg, chat, m, bot)$status, "ready")
+    patch("chat_send", acknowledge)
+    expect_identical(request(), ack)
     old <- s$operator_terminal$token
-    expect_identical(ns$.terminal_available(s, cfg, chat, m, bot)$status, "ready")
+    expect_identical(request(), ack)
     expect_false(file.exists(file.path(to, old, "history.json")))
     s$operator_terminal$expires <- 0
     expect_length(tick(), 0L)
     expect_null(s$operator_terminal)
-    expect_identical(ns$.terminal_available(s, cfg, chat, m, bot)$status, "ready")
+    expect_identical(request(), ack)
     ns$job_write_file(file.path(from, paste0(s$operator_terminal$token, "-00000001.json")),
                       list(token = s$operator_terminal$token, text = "only once"))
     attempts <- 0L

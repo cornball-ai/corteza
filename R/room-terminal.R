@@ -128,7 +128,7 @@ bot_is_rc_command <- function(body) identical(trimws(body), "/rc")
     invisible(NULL)
 }
 
-.terminal_available <- function(session, cfg, chat, m, bot) {
+.terminal_available <- function(cfg, chat, m, bot) {
     if (!is.null(m$thread) || !isTRUE(m$encrypted) || !isTRUE(m$sender_verified) ||
         !m$sender %in% bot_operators(cfg)) return(NULL)
     t <- .terminal_target(cfg, chat, m$channel, bot)
@@ -136,6 +136,16 @@ bot_is_rc_command <- function(body) identical(trimws(body), "/rc")
     rows <- .terminal_history(chat, m$channel, bot, m$sender)
     fresh <- .terminal_target(cfg, chat, m$channel, bot)
     if (is.null(fresh) || !identical(fresh$pane, t$pane)) return(NULL)
+    list(target = list(version = 1L, status = "ready", host = t$pane$host,
+                       session = t$pane$session), endpoint = t, rows = rows)
+}
+
+# Keep the proposed view in memory until Matrix acknowledges the ready
+# reply. Recheck the pane and audience after that network round trip.
+.terminal_activate <- function(session, cfg, chat, m, bot, proposal) {
+    t <- .terminal_target(cfg, chat, m$channel, bot)
+    if (is.null(t) || !identical(t, proposal$endpoint)) return(invisible(FALSE))
+    rows <- proposal$rows
     active <- list(instance = t$pane$instance, owner = m$sender, bot = bot, room = m$channel, to = t$to,
                    token = job_new_id(), expires = as.numeric(Sys.time()) + 3600, seq = 0L,
                    last = if (length(rows)) utils::tail(rows, 1L)[[1L]]$id)
@@ -149,9 +159,8 @@ bot_is_rc_command <- function(body) identical(trimws(body), "/rc")
         .terminal_purge(t$to, active$token)
         stop(e)
     })
-    .terminal_purge(t$to, session$operator_terminal$token)
     session$operator_terminal <- active
-    list(version = 1L, status = "ready", host = t$pane$host, session = t$pane$session)
+    invisible(TRUE)
 }
 
 .terminal_reply <- function(session, cfg, chat, m, bot) {
@@ -159,8 +168,11 @@ bot_is_rc_command <- function(body) identical(trimws(body), "/rc")
         !m$sender %in% bot_operators(cfg)) return(NULL)
     supports <- tryCatch("content" %in% names(formals(utils::getFromNamespace(
         "chat_send.chat_matrix", "chat.api"))), error = function(e) FALSE)
-    target <- if (supports && is.null(m$thread)) tryCatch(.terminal_available(session, cfg, chat, m, bot),
-                                     error = function(e) NULL)
+    if (is.null(m$thread)) .terminal_close(session)
+    proposal <- if (supports && is.null(m$thread)) {
+        tryCatch(.terminal_available(cfg, chat, m, bot), error = function(e) NULL)
+    }
+    target <- proposal$target
     if (is.null(target)) target <- list(version = 1L, status = "unavailable")
     request <- m$terminal_request
     if (.terminal_string(request) && grepl("^[A-Za-z0-9_-]{16,128}\\z", request, perl = TRUE)) {
@@ -184,8 +196,11 @@ bot_is_rc_command <- function(body) identical(trimws(body), "/rc")
     }
     if (!supports) return(bot_reply_send(chat, m$channel, text, thread = m$thread))
     thread <- if (isTRUE(chat.api::chat_capabilities(chat)$threads)) m$thread
-    bot_event_id(chat.api::chat_send(chat, m$channel, text, thread = thread,
-                 content = list(ai.cornball.terminal = target)))
+    id <- bot_event_id(chat.api::chat_send(chat, m$channel, text, thread = thread,
+                       content = list(ai.cornball.terminal = target)))
+    if (!.terminal_string(id)) return(NULL)
+    if (!is.null(proposal)) .terminal_activate(session, cfg, chat, m, bot, proposal)
+    id
 }
 
 .terminal_tick <- function(chat, cfg, sessions, bot) {
