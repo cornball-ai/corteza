@@ -70,11 +70,15 @@ local({
         file.symlink(file.path(root,ref), file.path(root,"raw","matrix","link.md"))) {
         expect_null(ns$.room_legacy_file(root,"raw/matrix/link.md"))
     }
-    writeLines(paste0(strrep("\u00e9", 12001L), "tail"), path, useBytes = TRUE)
-    tail <- ns$.room_archive_tail(path)
-    expect_true(validUTF8(tail))
-    expect_equal(nchar(tail), 6000)
-    expect_true(endsWith(tail, "tail\n"))
+    # Verify the byte boundary and suffix with both Unix and Windows archives.
+    for (ending in c("\n", "\r\n")) {
+        text <- paste0(strrep("\u00e9", 12001L), "tail", ending)
+        writeBin(charToRaw(enc2utf8(text)), path)
+        tail <- ns$.room_archive_tail(path)
+        expect_true(validUTF8(tail))
+        expect_equal(nchar(tail), 6000)
+        expect_true(endsWith(tail, paste0("tail", ending)))
+    }
 })
 
 local({
