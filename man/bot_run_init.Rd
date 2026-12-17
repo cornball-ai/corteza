@@ -119,6 +119,12 @@ The optional hooks are:
   \item{\code{vault_capture(text, vault)}}{Optional explicit capture in
     a verified private writable vault conversation. Returns the relative
     path of the saved article or note.}
+  \item{\code{first_turn_context(chat, room_id, sender, topic)}}{Private
+    context for the first model turn in an encrypted conversation created
+    by the operator for this bot. Requires a registered instance vault.
+    \code{topic} is the opening message. Return NULL or a list with optional
+    strings \code{instructions} and \code{summaries}. These go to the model
+    for this turn only. Backfill never calls the hook.}
   \item{\code{thread_context(chat, room_id, thread_root)}}{Called once
     per thread session before its first reply. Returns
     \code{list(segment, vault, kind)} naming the archived

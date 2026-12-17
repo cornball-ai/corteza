@@ -123,6 +123,9 @@ bot_model_content <- function(session, cfg, image_available = FALSE) {
     commands[[model_row]]$arguments <- list(list(type = "enum",
         description = rich("Model and provider, or default"), enum = as.list(c(routes, "default"))))
     models <- list(choices = choices, current = current, default = default, reset = "/model default")
+    if (requireNamespace("chat.api", quietly = TRUE) &&
+        "require_complete" %in% names(formals(utils::getFromNamespace(
+            "chat_history.chat_matrix", "chat.api")))) models$first_prompt_model <- TRUE
     reply <- bot_reply_route(session)
     reply_default <- session$room_model_default$reply
     if (usable(reply) && usable(reply_default)) {

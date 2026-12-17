@@ -2459,6 +2459,8 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
         # from the backfilled tail alone.
         bot_maybe_rehydrate(session, chat_now(), m$channel, m$thread,
                             hooks$thread_context)
+        if (!is.null(session$private_thread) &&
+            !.room_private_thread_sender(session$private_thread, res$messages[[i]], self_id)) next
 
         # Self events: either an echo of our own reply (already in
         # $history via turn() — skip) or an out-of-band send from a
@@ -2706,6 +2708,18 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
             next
         }
 
+        if (!is.null(res$messages[[i]]$raw$content[["ai.cornball.first_prompt_model"]])) {
+            failure <- .room_opening_model(chat_now(), cfg, session, res$messages[[i]], self_id)
+            if (!is.null(failure)) {
+                id <- tryCatch(bot_reply_send(chat_now(), m$channel, failure, thread = m$thread),
+                               error = function(e) NULL)
+                if (!is.null(id)) {
+                    session$seen_event_ids <- bot_remember_event(session$seen_event_ids, id)
+                    replied <- replied + 1L
+                }
+                next
+            }
+        }
         model_cmd <- bot_parse_model_command(m$body)
         if (!is.null(model_cmd)) {
             ack <- bot_apply_model_command(session, model_cmd, cfg = cfg)
@@ -2989,6 +3003,17 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
             s
         })
         session$context_edit_events <- list()
+        # A capture creates no model request. Do not consume the one-time
+        # context marker for it. Thread captures still require archive proof.
+        saved <- if (is.null(m$thread)) {
+            .room_capture_message(hooks$vault_capture, session, res$messages[[i]])
+        }
+        session$room_first_context <- if (!is.null(saved)) NULL else if (is.null(m$thread)) {
+            .room_first_context(session, hooks$first_turn_context, chat_now(), cfg,
+                                res$messages[[i]], self_id)
+        } else {
+            .room_private_thread(session, hooks$thread_context, chat_now(), res$messages[[i]], self_id)
+        }
         vault_check <- session$room_vault_check
         .room_media_bind(session, cfg, chat_now, sender, m$channel, m$thread)
         ingest_content <- .room_image_followup(session, chat_now(), cfg, self_id, m, ingest_content)
@@ -2996,8 +3021,10 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
             .audit_with_origin(session, list(kind = "matrix", event_id = m$id,
                     room = m$channel, thread = m$thread, requester = sender),
                                {
-                                   saved <- .room_capture_message(hooks$vault_capture, session,
-                                       res$messages[[i]])
+                                   if (!is.null(m$thread)) {
+                                       saved <- .room_capture_message(hooks$vault_capture, session,
+                                           res$messages[[i]])
+                                   }
                                    if (is.null(saved)) bot_run_turn_in_cwd(ingest_content, session)
                                    else {
                                        session$last_turn_audit <- NULL
@@ -3009,6 +3036,7 @@ bot_poll <- function(system = NULL, model = NULL, provider = NULL,
             session$job_resume <- NULL
             session$ask_room <- NULL
             session$send_room_file <- NULL
+            session$room_first_context <- NULL
             session$room_vault <- NULL
             session$room_vault_check <- NULL
         })
@@ -3230,6 +3258,8 @@ bot_backfill_room <- function(chat, sessions, cfg, rid, msgs, ids, self_id,
         # flag is what stops the second backfilled message in a
         # thread asking again.
         bot_maybe_rehydrate(session, chat, rid, m$thread, thread_context)
+        if (!is.null(session$private_thread) &&
+            !.room_private_thread_sender(session$private_thread, m, self_id)) next
         is_self <- isTRUE(m$self)
         if (is_self) {
             role <- "assistant"
@@ -3429,6 +3459,12 @@ bot_cwd_unavailable <- function(dir) {
 #'   \item{\code{vault_capture(text, vault)}}{Optional explicit capture in
 #'     a verified private writable vault conversation. Returns the relative
 #'     path of the saved article or note.}
+#'   \item{\code{first_turn_context(chat, room_id, sender, topic)}}{Private
+#'     context for the first model turn in an encrypted conversation created
+#'     by the operator for this bot. Requires a registered instance vault.
+#'     \code{topic} is the opening message. Return NULL or a list with optional
+#'     strings \code{instructions} and \code{summaries}. These go to the model
+#'     for this turn only. Backfill never calls the hook.}
 #'   \item{\code{thread_context(chat, room_id, thread_root)}}{Called once
 #'     per thread session before its first reply. Returns
 #'     \code{list(segment, vault, kind)} naming the archived

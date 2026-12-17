@@ -29,11 +29,28 @@ bot_thread_context <- function(thread_context, chat, room_id, thread_root) {
     if (!is.character(ref) || length(ref) != 1L || is.na(ref) || !nzchar(ref)) {
         return(NULL)
     }
+    if (isTRUE(ctx$private) || startsWith(ref, "raw/conversations/")) {
+        if (!isTRUE(ctx$private) || !grepl("^raw/conversations/[a-f0-9]{64}\\.md\\z", ref,
+                                            perl = TRUE)) return(NULL)
+        return(list(private = TRUE, owner = ctx$owner, bot = ctx$bot, segment = ctx$segment,
+                    vault = ref))
+    }
     kind <- "transcript"
     if (identical(ctx$kind, "summary")) {
         kind <- "summary"
     }
-    list(segment = ctx$segment, vault = ref, kind = kind)
+    result <- list(segment = ctx$segment, vault = ref, kind = kind)
+    if (!is.null(ctx$legacy_root)) {
+        if (is.null(.room_legacy_file(ctx$legacy_root, ref))) return(NULL)
+        result$legacy_root <- ctx$legacy_root
+    } else if (inherits(chat, "chat_matrix") &&
+               isNamespace(topenv(environment(thread_context))) &&
+               identical(as.character(getNamespaceName(topenv(environment(thread_context)))),
+                         "cerebelo")) {
+        # Older instances returned untrusted Matrix state wholesale.
+        return(NULL)
+    }
+    result
 }
 
 # Absolute path of a vault-relative archive reference. A host stores
@@ -106,8 +123,18 @@ bot_rehydrate_session <- function(session, chat, room_id, thread_root,
     if (is.null(archive)) {
         return(invisible(FALSE))
     }
-    excerpt <- bot_archive_excerpt(bot_vault_path(archive$vault),
-                                   kind = archive$kind)
+    if (isTRUE(archive$private)) {
+        # Backfill and controller/consult lookups never read a private
+        # archive. Only the encrypted owner's live turn may use its text.
+        session$private_thread <- archive
+        return(invisible(FALSE))
+    }
+    path <- if (!is.null(archive$legacy_root)) {
+        .room_legacy_file(archive$legacy_root, archive$vault)
+    } else {
+        bot_vault_path(archive$vault)
+    }
+    excerpt <- bot_archive_excerpt(path, kind = archive$kind)
     if (is.null(excerpt)) {
         message("bot_rehydrate_session: archive ", archive$vault,
                 " is unreadable; continuing unseeded")

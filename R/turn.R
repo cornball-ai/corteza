@@ -1638,7 +1638,9 @@ turn <- function(prompt, session, tool_executor = NULL, tools = NULL) {
     call_agent <- function(args) {
         attempt_checkpoint_usage <<- list()
         attempt_checkpoint_turns <<- 0L
-        tryCatch(.agent_with_fallback(args, session,
+        call <- if (is.null(session$room_first_context)) .agent_call else
+            function(args) .room_first_call(args, session$room_first_context)
+        tryCatch(.agent_with_fallback(args, session, .call = call,
             .prepare = function(args) .prepare_route_context(args, session, compact_config)),
             error = function(e) e)
     }
