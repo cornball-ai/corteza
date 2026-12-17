@@ -1,3 +1,8 @@
+# corteza 0.8.1.4
+
+* Hosts can grant read-only vault access per workspace. A verified
+  operator can explicitly save a note or link in a writable vault.
+
 # corteza 0.8.1.3
 
 * Matrix bots can send structured activity and job reports, silence

@@ -115,6 +115,17 @@ instruction_session_config <- function(cwd = getwd()) {
                                     id = "corteza-data", path = corteza_data_path("skills"),
                                     origin = "builtin", config_path = ""
     )
+    # Some operators already supply a package-pensar root from a source checkout.
+    if (is.null(roots[["package-pensar"]]) && is.null(roots[["pensar-recall"]]) &&
+        requireNamespace("pensar", quietly = TRUE)) {
+        installed <- tryCatch(saber::skill_manifest(packages = "pensar")$entries,
+                              error = function(e) data.frame())
+        recall <- installed[installed$selected & installed$id == "package:pensar/recall", , drop = FALSE]
+        if (nrow(recall) == 1L) {
+            roots[["pensar-recall"]] <- list(id = "pensar-recall", path = recall$path,
+                                             origin = "builtin", config_path = "")
+        }
+    }
     # The project's own skills folder is a root only where the directory
     # is trusted. Otherwise no file in it is opened.
     if (project_trusted(cwd)) {

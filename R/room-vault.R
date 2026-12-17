@@ -2,10 +2,12 @@
 # room's audience and of the host registration is renewed at use time.
 .room_vault_names <- c("vault_search", "vault_read", "vault_write")
 
-.room_vault_scope <- function(hook) {
+.room_vault_scope <- function(hook, owner = NULL, workspace = NULL) {
     if (!is.function(hook)) return(NULL)
     tryCatch({
-        pair <- hook()
+        pair <- if ("workspace" %in% names(formals(hook))) {
+            hook(owner = owner, workspace = workspace)
+        } else hook()
         root <- function(x) {
             is.character(x) && length(x) == 1L && !is.na(x) && nzchar(x) &&
                 dir.exists(x) && identical(x, normalizePath(x, winslash = "/", mustWork = TRUE))
@@ -16,7 +18,16 @@
             identical(pair$vault, dirname(pair$vault)) ||
             identical(pair$vault, normalizePath("~", winslash = "/")) ||
             .path_within(pair$instance, pair$vault)) return(NULL)
-        list(instance = pair$instance, vault = pair$vault)
+        mode <- pair[["read_only"]]
+        if (!is.null(mode) && !identical(mode, TRUE) && !identical(mode, FALSE)) return(NULL)
+        scope <- list(instance = pair$instance, vault = pair$vault)
+        if (isTRUE(mode)) {
+            if (!root(pair$archive) || identical(pair$archive, dirname(pair$archive)) ||
+                .path_within(pair$instance, pair$archive)) return(NULL)
+            scope$read_only <- TRUE
+            scope$archive <- pair$archive
+        }
+        scope
     }, error = function(e) NULL)
 }
 
@@ -67,8 +78,9 @@
     tools <- list(
         schema("vault_search", "Search the registered pensar vault for matching Markdown passages.",
                list(query = string)),
-        schema("vault_read", "Read a wiki or source page by vault-relative path and get its revision.",
-               list(path = string)),
+        schema("vault_read", paste("Read a wiki or source page and get its revision.",
+               "Supply a line from vault_search to open a short passage instead."),
+               list(path = string, line = list(type = "integer", minimum = 1L)), "path"),
         schema("vault_write", paste("Create a wiki note, or replace a wiki page after reading it.",
                "For replacement, supply the revision returned by vault_read and the complete new page."),
                list(path = string, text = string, revision = string), c("path", "text")))
@@ -85,23 +97,35 @@
         if (!isTRUE(session$room_vault_check())) return(FALSE)
     }
     if (!private && !is.function(hook)) return(TRUE)
-    if (!identical(bot_room_binding(cfg, room)$state, "default")) return(TRUE)
+    binding <- bot_room_binding(cfg, room)
+    mapped <- is.function(hook) && "workspace" %in% names(formals(hook))
+    directory <- NULL
+    if (!identical(binding$state, "default")) {
+        if (!mapped || !identical(binding$state, "bound")) return(TRUE)
+        directory <- bot_path_in_roots(binding$dir, bot_project_roots(cfg))
+        if (is.null(directory)) return(!private)
+    }
     if (!is.function(hook)) return(FALSE)
     owner <- .room_vault_owner(chat_now(), room, cfg, self_id)
     if (is.null(owner) || !identical(owner, sender)) return(!private)
-    scope <- .room_vault_scope(hook)
-    if (is.null(scope)) return(FALSE)
+    scope <- .room_vault_scope(hook, owner, directory)
+    if (is.null(scope)) return(mapped && !private)
     record <- list(owner = owner, scope = digest::digest(scope, algo = "sha256"))
     # An operator moving an instance cannot silently hand the old conversation
     # to a different vault.
     if (private && !identical(record, .room_vault_record(cfg, room))) return(FALSE)
     check <- function() {
         identical(.room_vault_owner(chat_now(), room, cfg, self_id), owner) &&
-            identical(.room_vault_scope(hook), scope) &&
-            identical(bot_room_binding(cfg, room)$state, "default")
+            identical(bot_room_binding(cfg, room), binding) &&
+            (is.null(directory) ||
+             identical(bot_path_in_roots(binding$dir, bot_project_roots(cfg)), directory)) &&
+            identical(.room_vault_scope(hook, owner, directory), scope)
     }
     session$room_vault_check <- check
-    session$room_vault <- list(root = scope$vault, owner = owner, tools = .room_vault_allowed(filter),
+    allowed <- .room_vault_allowed(filter)
+    if (isTRUE(scope$read_only)) allowed <- setdiff(allowed, "vault_write")
+    session$room_vault <- list(root = scope$vault, archive = scope$archive,
+        owner = owner, tools = allowed,
         seal = function() {
             if (!check() || !.room_vault_seal(cfg, room, record)) return(FALSE)
             session$room_vault_used <- TRUE
@@ -125,7 +149,7 @@
     if (!isTRUE(scope$seal())) return(err("The vault audience could not be verified."))
     result <- switch(name,
         vault_search = .room_vault_search(scope$root, args$query),
-        vault_read = .room_vault_read(scope$root, args$path),
+        vault_read = .room_vault_read(scope$root, args$path, args$line),
         vault_write = .room_vault_write(scope$root, args$path, args$text, args$revision))
     if (!.room_vault_check(session)) return(err("The vault audience changed."))
     ok(result)

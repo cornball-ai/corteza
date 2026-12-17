@@ -61,6 +61,26 @@ local({
     }
     tools <- function(session = s) vapply(ns$session_request_parts(session)$tools, "[[", "", "name")
     allowed <- c("vault_search", "vault_read", "vault_write")
+    scoped <- function(owner, workspace) {
+        if (identical(owner, cfg$operators) && is.null(workspace))
+            list(instance = instance, vault = vault, read_only = TRUE, archive = vault)
+    }
+    expect_true(bind(callback = scoped))
+    expect_identical(tools(), c("vault_search", "vault_read"))
+    expect_false("vault_write" %in% s$room_vault$tools)
+    restricted <- ns$.make_tool_handler(s, function(...) stop("generic executor called"))
+    for (name in c("vault_write", "write_file", "run_r", "bash")) {
+        expect_true(grepl("unavailable", restricted(name, list())))
+    }
+    for (bad in list("TRUE", 1L, NA, c(TRUE, FALSE))) {
+        expect_null(ns$.room_vault_scope(function() c(hook(), list(read_only = bad))))
+    }
+    expect_null(ns$.room_vault_scope(function() c(hook(), list(read_only = TRUE))))
+    bound <- function(workspace, owner) {
+        if (identical(workspace, instance) && identical(owner, cfg$operators))
+            list(instance = instance, vault = vault, read_only = TRUE, archive = vault)
+    }
+    expect_true(ns$.room_vault_scope(bound, cfg$operators, instance)$read_only)
     expect_true(bind())
     expect_identical(tools(), allowed)
     expect_true(ns$.session_web_search(s))
@@ -84,7 +104,26 @@ local({
     expect_true(s$room_vault_used)
     read <- h("vault_read", list(path = path))
     expect_true(grepl("Fixture likes jazz", read))
+    if ("recall_read" %in% getNamespaceExports("pensar")) {
+        for (line in list(-1, 1.5, Inf, c(1, 2), "1")) {
+            expect_error(corteza:::.room_vault_read(vault, path, line), "positive line")
+        }
+        passage <- h("vault_read", list(path = path, line = 1L))
+        expect_true(grepl("1  ---", passage, fixed = TRUE))
+        expect_false(grepl("Revision:", passage, fixed = TRUE))
+    }
     expect_true(grepl("wiki/Music.md", h("vault_search", list(query = "jazz")), fixed = TRUE))
+    writeLines("hidden-header-word", file.path(vault, "wiki", "AGENTS.md"))
+    expect_identical(corteza:::.room_vault_search(vault, "hidden-header-word"),
+                     "No matching vault pages.")
+    if (.Platform$OS.type == "unix") {
+        outside <- tempfile(fileext = ".md")
+        on.exit(unlink(outside), add = TRUE)
+        writeLines("outside-link-word", outside)
+        stopifnot(file.symlink(outside, file.path(vault, "wiki", "Alias.md")))
+        expect_identical(corteza:::.room_vault_search(vault, "outside-link-word"),
+                         "No matching vault pages.")
+    }
     revision <- sub(".*Revision: ([a-f0-9]{64}).*", "\\1", read)
     expect_true(grepl("^[0-9a-f]{64}$", revision))
     note("Fixture likes blues.", revision)
@@ -173,6 +212,19 @@ local({
     }
     expect_equal(poll("$first"), 1L)
     expect_true(any(grepl("PRIVATE-POLL-RESULT", sent)))
+    incoming <- chat.api::chat_message(id = "$capture", channel = private, sender = cfg$operators,
+                                        body = "A short idea\nvault", ts = Sys.time())
+    incoming$encrypted <- incoming$sender_verified <- TRUE
+    captured <- NULL
+    save <- function(text, root) {
+        stopifnot(identical(root, vault))
+        captured <<- text
+        "raw/articles/saved-note.md"
+    }
+    expect_equal(corteza::bot_poll(sessions = sessions, timeout = 0, system = "fixture",
+                 hooks = list(instance_vault = hook, vault_capture = save)), 1L)
+    expect_equal(captured, "A short idea")
+    expect_true(any(grepl("Saved raw/articles/saved-note.md", sent, fixed = TRUE)))
     sent <- character()
     change_during_turn <- TRUE
     expect_equal(poll("$during"), 0L)
