@@ -288,7 +288,7 @@
                 bot_job_settled(chat, s, j, sessions)
             } else
             bot_post_or_queue(chat, owner, j$origin$room, bot_job_result_text(j),
-                              thread = j$origin$thread, job = j$id)
+                              thread = j$origin$thread, job = j$id, task_report = TRUE)
             state$reported <- TRUE
             .delegation_save(j$id, state)
         }
@@ -296,7 +296,8 @@
             identical(state$review$of, state$job) &&
             !isTRUE(state$review_reported)) {
             bot_post_or_queue(chat, owner, j$origin$room, state$review$text,
-                              thread = j$origin$thread, session = s, job = j$id)
+                              thread = j$origin$thread, session = s, job = j$id,
+                              task_report = TRUE)
             if (is.environment(s)) {
                 s$history <- c(s$history, list(list(role = "assistant", content = state$review$text)))
                 .context_room_snapshot(s)

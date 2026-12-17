@@ -1,3 +1,9 @@
+# corteza 0.8.1.3
+
+* Matrix bots can send structured activity and job reports, silence
+  progress notifications by request and keep the follow-up window open
+  for 5 minutes after delivering a reply.
+
 # corteza 0.8.1.2
 
 * The terminal can pass context with the first message and tell Herdr

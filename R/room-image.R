@@ -152,7 +152,10 @@ bot_parse_image_command <- function(body) {
     key <- digest::digest(paste(self_id, msg$channel, msg$id, sep = "\n"),
                           algo = "sha256", serialize = FALSE)
     progress <- "Generating your image."
-    progress_id <- tryCatch(bot_reply_send(chat, msg$channel, progress), error = function(e) NULL)
+    progress_content <- .room_progress_content(NULL, chat, msg$channel, cfg)
+    progress_id <- tryCatch(bot_reply_send(chat, msg$channel, progress,
+                                          progress_content = progress_content),
+                            error = function(e) NULL)
     if (!is.null(progress_id)) {
         session$seen_event_ids <- bot_remember_event(session$seen_event_ids, progress_id)
         bot_transcript_add(session, progress_id, "assistant", progress)

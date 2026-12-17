@@ -43,6 +43,7 @@ if (!requireNamespace("chat.api", quietly = TRUE)) {
 # the guard at R/rooms.R. Report it as the failure it is, then stop --
 # continuing would bury the one useful result under a cascade of
 # identical ones.
+structured <- "content" %in% names(formals(getFromNamespace("chat_send.chat_matrix", "chat.api")))
 adapter_ok <- all(c(".sync", "relogin") %in%
     names(formals(chat.api::chat_matrix)))
 expect_true(adapter_ok,
@@ -651,10 +652,16 @@ local({
     with_seamed_client(seams, {
         # Encrypted room: the contract call goes through, and the adapter
         # sends it encrypted rather than in the clear.
-        eid <- corteza:::bot_reply_send(corteza:::bot_chat_client(cfg), "!secret:example", "shh")
+        eid <- corteza:::bot_reply_send(corteza:::bot_chat_client(cfg), "!secret:example", "shh",
+                                       run_id = "$trigger")
         expect_equal(eid, "$enc:example")
         expect_identical(length(cs$log$sent), 1L)
         expect_identical(cs$log$sent[[1L]]$text, "shh")
+        enc_run <- cs$log$sent[[1L]]$extra$extra$org.agentteams.run
+        if (structured) {
+            expect_identical(enc_run$run_id, "$trigger")
+            expect_identical(enc_run$blocks[[1L]]$text, "shh")
+        } else expect_null(enc_run)
         expect_equal(length(sent), 0L)
 
         # Plaintext room on the same client: cleartext, and no Megolm.
@@ -1365,6 +1372,56 @@ local({
     expect_identical(session$transcript[[1L]]$content, "just chatting")
 })
 
+# A group's follow-up window starts again when the reply arrives. Matrix
+# includes the sender in m.mentions when they reply to their own upload.
+local({
+    cfg <- base_cfg()
+    iso <- isolate_config(cfg)
+    on.exit(restore_config(iso), add = TRUE)
+    sessions <- seeded_sessions("!room:example")
+    session <- get("!room:example", envir = sessions)
+    sender <- "@ann:example"
+    other <- "@bob:example"
+    session$members <- c(cfg$user_id, sender, other)
+    session$members_at <- Sys.time()
+    turns <- character()
+
+    orig_turn <- corteza:::bot_run_turn_in_cwd
+    assignInNamespace("bot_run_turn_in_cwd", function(prompt, session) {
+        turns <<- c(turns, prompt)
+        # Six minutes pass while the bot works, without sleeping in the test.
+        session$engaged[[sender]] <- Sys.time() - 360
+        "finished"
+    }, ns = "corteza")
+    on.exit(assignInNamespace("bot_run_turn_in_cwd", orig_turn, ns = "corteza"), add = TRUE)
+    orig_send <- corteza:::bot_reply_send
+    assignInNamespace("bot_reply_send", function(...) "$sent", ns = "corteza")
+    on.exit(assignInNamespace("bot_reply_send", orig_send, ns = "corteza"), add = TRUE)
+
+    poll <- function(id, mention = character(), author = sender) {
+        sync <- sync_with_message()
+        event <- sync$rooms$join[[1L]]$timeline$events[[1L]]
+        event$event_id <- paste0("$", id)
+        event$sender <- author
+        event$content$body <- id
+        event$content[["m.mentions"]] <- list(user_ids = as.list(mention))
+        sync$rooms$join[[1L]]$timeline$events <- list(event)
+        seams <- list(.sync = function(client, ...) {
+            list(sync = sync, client = client, first_run = FALSE)
+        })
+        with_seamed_client(seams, corteza::bot_poll(timeout = 0L, sessions = sessions))
+    }
+
+    expect_equal(poll("start", cfg$user_id), 1L)
+    expect_equal(poll("follow-up"), 1L)
+    expect_equal(poll("different-speaker", author = other), 0L)
+    session$engaged[[sender]] <- Sys.time()
+    expect_equal(poll("my-upload", sender), 1L)
+    expect_equal(poll("over-to-someone-else", c(sender, other)), 0L)
+    expect_equal(poll("after-redirect"), 0L)
+    expect_equal(length(turns), 3L)
+})
+
 # ---------------------------------------------------------------
 # Startup backfill. In-memory history is process-local and dies on
 # restart, so this is what a fresh process knows about the conversation
@@ -1510,13 +1567,6 @@ local({
     on.exit(assignInNamespace("bot_should_respond", orig_resp, ns = "corteza"),
             add = TRUE)
 
-    orig_send <- corteza:::bot_reply_send
-    assignInNamespace("bot_reply_send",
-                      function(chat, channel, text, markdown = FALSE) "$ack",
-                      ns = "corteza")
-    on.exit(assignInNamespace("bot_reply_send", orig_send, ns = "corteza"),
-            add = TRUE)
-
     # The turn itself: fire two tool calls through whatever observers the
     # session carries, which is what the agent does for real.
     saw_observer <- FALSE
@@ -1538,7 +1588,12 @@ local({
     # so the trail lands on two different seams.
     posted <- list()
     edited <- list()
+    plain <- character()
     seams <- list(
+        .send = function(client, text, room, msgtype, markdown) {
+            plain <<- c(plain, text)
+            "$final"
+        },
         .sync = function(client, timeout = 0L, save = TRUE, ...) {
             client$sync_token <- "s2"
             sync_saved(client, save)
@@ -1548,15 +1603,15 @@ local({
         .rich = function(session, room_id, body, msgtype = "m.text",
                          extra = NULL) {
             posted[[length(posted) + 1L]] <<- list(body = body,
-                                                   html = extra$formatted_body)
-            "$activity1"
+                                                   html = extra$formatted_body, extra = extra)
+            if (identical(msgtype, "m.notice")) "$activity1" else "$final"
         },
         .edit = function(session, room_id, body, msgtype = "m.text",
                          extra = NULL) {
             edited[[length(edited) + 1L]] <<- list(
                 body = body,
                 target = extra$`m.relates_to`$event_id,
-                new = extra$`m.new_content`$body)
+                new = extra$`m.new_content`$body, extra = extra)
             "$activity2"
         })
 
@@ -1570,8 +1625,16 @@ local({
     # other one built beside it.
     expect_true(saw_observer)
 
-    # One post, on the first tool call, saying what was true then.
-    expect_equal(length(posted), 1L)
+    # Older Matrix adapters route the final reply to the text sender.
+    expect_equal(length(posted), if (structured) 2L else 1L)
+    progress <- posted[[1L]]$extra
+    if (structured) {
+        final <- posted[[2L]]$extra
+        expect_true(progress$org.agentteams.progress_only)
+        expect_null(final$org.agentteams.progress_only)
+        expect_identical(final$org.agentteams.run$blocks[[1L]]$text, posted[[2L]]$body)
+        expect_identical(final$org.agentteams.run$run_id, progress$org.agentteams.run$run_id)
+    } else expect_identical(plain, "the reply")
     expect_equal(posted[[1L]]$body, "Ran a command")
     expect_true(grepl("<details><summary>", posted[[1L]]$html, fixed = TRUE))
 
@@ -1583,6 +1646,12 @@ local({
     expect_equal(edited[[1L]]$new, "Edited a file, ran a command  +7 -2")
     # Replacing the message it posted, not some other one.
     expect_equal(edited[[1L]]$target, "$activity1")
+    replacement <- edited[[1L]]$extra[["m.new_content"]]
+    if (structured) {
+        expect_identical(replacement$org.agentteams.run$run_id, final$org.agentteams.run$run_id)
+        expect_identical(vapply(replacement$org.agentteams.run$blocks, `[[`, "", "type"),
+                         c("tool_call", "tool_call"))
+    } else expect_null(replacement$org.agentteams.run)
 })
 
 # ---------------------------------------------------------------

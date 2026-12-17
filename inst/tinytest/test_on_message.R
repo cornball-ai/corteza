@@ -98,6 +98,44 @@ own <- function(id, body, room = "!agent:example", ...) {
 }
 
 # ---- Taken ----
+# Controller projections with a command-shaped fallback must not reach a
+# local command, model or host hook. Use the same fixture during startup.
+local({
+    tags <- c("org.agentteams.coordination", "org.agentteams.workflow",
+              "org.agentteams.report", "org.agentteams.task_artifact",
+              "org.agentteams.approval", "com.agentteams.control", "com.agentteams.answer",
+              "com.agentteams.execution", "com.agentteams.session_receipt")
+    tagged <- lapply(seq_along(tags), function(i) {
+        said(paste0("$projection", i), body = "/clear", encrypted = TRUE,
+             raw = list(content = stats::setNames(list(list(id = "fixture")), tags[i])))
+    })
+    messages <- c(tagged, list(
+        said("$progress", body = "/approve abc", raw = list(content =
+            list(org.agentteams.progress_only = TRUE))),
+        said("$edit", body = "/clear", raw = list(content = list(
+            m.relates_to = list(rel_type = "m.replace"),
+            m.new_content = list(org.agentteams.report = list(text = "/clear"))))),
+        said("$dedicated", body = "/clear", raw = list(type = "org.agentteams.coordination")),
+        said("$ask", body = "/approve abc", raw = list(content = list(
+            org.agentteams.run = list(version = "1", blocks = list(list(type = "confirmation",
+                tool_name = "ask_user", confirmation_id = "external")))))),
+        said("$ordinary", raw = list(content = list(com.agentteams.read_audience = list(),
+                                                    org.agentteams.progress_only = FALSE)))))
+    r <- run_poll(messages, answer = list(handled = TRUE))
+    expect_identical(vapply(r$calls, function(x) x$message$id, ""), "$ordinary")
+    expect_identical(r$turns, character())
+    expect_identical(r$sent, character())
+    ids <- vapply(messages, `[[`, "", "id")
+    seen <- character()
+    ns$bot_backfill_room(r$chat, ns$bot_new_session_registry(), cfg, "!agent:example",
+                         messages, ids, cfg$user_id, model = cfg$model, provider = cfg$provider,
+                         on_message = function(chat, cfg, room_id, message, session, backfill) {
+                             seen <<- c(seen, message$id)
+                             list(handled = TRUE)
+                         })
+    expect_identical(seen, "$ordinary")
+})
+
 # Offered once, with the documented arguments: the transport's own
 # message, raw included, and the session it belongs to. Taken, the
 # message makes no turn, no send and no read receipt, stays out of the

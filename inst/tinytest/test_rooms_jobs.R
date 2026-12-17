@@ -32,22 +32,23 @@ make_chat <- function(rec, members = c("@bot:ex", "@troy:ex")) {
     rec$sent <- list()
     rec$reacted <- list()
     n <- 0L
+    record <- function(room, text, extra = NULL) {
+        if (isTRUE(rec$fail) || isTRUE(room %in% rec$fail_rooms)) {
+            stop("homeserver unreachable")
+        }
+        n <<- n + 1L
+        rec$sent[[length(rec$sent) + 1L]] <- list(room = room, text = text, extra = extra)
+        sprintf("$ev%d", n)
+    }
     corteza:::bot_chat_client(cfg, save_cursor = FALSE,
         .sync = function(client, ...) {
             list(sync = list(rooms = list(join = list())), client = client,
                  first_run = FALSE)
         },
         .send = function(client, text, room = NULL, ...) {
-            # rec$fail: every send fails, as with the homeserver down.
-            # rec$fail_rooms: sends to those rooms fail.
-            if (isTRUE(rec$fail) || isTRUE(room %in% rec$fail_rooms)) {
-                stop("homeserver unreachable")
-            }
-            n <<- n + 1L
-            rec$sent[[length(rec$sent) + 1L]] <- list(room = room,
-                                                      text = text)
-            sprintf("$ev%d", n)
+            record(room, text)
         },
+        .rich = function(session, room_id, body, msgtype, extra) record(room_id, body, extra),
         .media = function(...) NULL,
         .members = function(sess, room) members,
         .react = function(session, room_id, event_id, key) {
@@ -114,6 +115,13 @@ local({
     expect_identical(rec$sent[[1L]]$room, "!room:ex")
     expect_true(grepl(id, rec$sent[[1L]]$text, fixed = TRUE))
     expect_true(grepl("All good.", rec$sent[[1L]]$text, fixed = TRUE))
+    fields <- rec$sent[[1L]]$extra
+    if ("content" %in% names(formals(getFromNamespace("chat_send.chat_matrix", "chat.api")))) {
+        expect_identical(fields$org.agentteams.report$text, rec$sent[[1L]]$text)
+        expect_identical(fields$org.agentteams.run$run_id, id)
+        expect_identical(fields[["m.relates_to"]]$event_id, "$root")
+    } else expect_null(fields)
+    expect_null(fields$org.agentteams.coordination)
     # The talker's history has it, and the echo will be skipped.
     last <- s$history[[length(s$history)]]
     expect_identical(last$role, "assistant")

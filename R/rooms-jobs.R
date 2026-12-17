@@ -128,6 +128,8 @@ bot_notice_send <- function(chat, n, session = NULL) {
     }
     sent <- tryCatch(bot_reply_send(chat, n$room, n$text, markdown = TRUE,
                                     thread = n$thread, session = session,
+                                    run_id = if (isTRUE(n$task_report)) n$job,
+                                    task_report = isTRUE(n$task_report),
                                     audit = if (!is.null(n$job)) .audit_first_ref(job$usage_turns)),
                      error = function(e) NULL)
     if (!is.character(sent) || length(sent) != 1L || is.na(sent) ||
@@ -145,9 +147,11 @@ bot_notice_send <- function(chat, n, session = NULL) {
 # Post `text` to a room, or keep it for retry if it cannot be sent now.
 # Returns the event id, or NULL when it was queued instead.
 bot_post_or_queue <- function(chat, owner, room, text, thread = NULL,
-                              session = NULL, session_key = NULL, job = NULL) {
+                              session = NULL, session_key = NULL, job = NULL,
+                              task_report = FALSE) {
     n <- list(owner = owner, room = room, text = text, job = job,
               session_key = session_key)
+    if (isTRUE(task_report)) n$task_report <- TRUE
     if (!is.null(thread)) {
         n$thread <- thread
     }
@@ -344,7 +348,8 @@ bot_job_settled <- function(chat, s, job, sessions = NULL) {
     sent <- bot_post_or_queue(chat, job$owner %||% job_worker_owner(s),
                               destination$room %||% s$room_id, text,
                               thread = destination$thread, session = recipient,
-                              session_key = destination$session_key %||% job_worker_key(s), job = job$id)
+                              session_key = destination$session_key %||% job_worker_key(s),
+                              job = job$id, task_report = TRUE)
     # Into the talker's history either way. The post can fail; the
     # talker still has to know the job ended, or it will keep telling the
     # user the work is in progress.
@@ -376,7 +381,7 @@ bot_job_report_back <- function(chat, sessions, job, result) {
     }
     sent <- bot_post_or_queue(chat, job$owner %||% "local", from$room, text,
                               thread = from$thread, session = asker,
-                              session_key = key, job = job$id)
+                              session_key = key, job = job$id, task_report = TRUE)
     if (is.environment(asker)) {
         asker$history <- c(asker$history %||% list(),
                            list(list(role = "assistant", content = text)))

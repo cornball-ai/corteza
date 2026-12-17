@@ -32,6 +32,10 @@ local({
     state <- NULL
     files <- list()
     texts <- character()
+    record_text <- function(text) {
+        texts <<- c(texts, text)
+        paste0("$text", length(texts))
+    }
     png <- jsonlite::base64_dec(paste0("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwC",
                                       "AAAAC0lEQVR42mP8/x8AAwMCAO+/aPcAAAAASUVORK5CYII="))
     chat <- ns$bot_chat_client(cfg, save_cursor = FALSE,
@@ -58,10 +62,8 @@ local({
             stopifnot(room == cfg$room_id)
             files[[length(files) + 1L]] <<- list(path = path, bytes = readBin(path, "raw", 100L))
             paste0("$media", length(files))
-        }, .send = function(client, text, ...) {
-            texts <<- c(texts, text)
-            paste0("$text", length(texts))
-        })
+        }, .send = function(client, text, ...) record_text(text),
+        .rich = function(session, room_id, body, ...) record_text(body))
     patched <- list()
     patch <- function(name, fn, package = "corteza") {
         patched[[length(patched) + 1L]] <<- list(name, get(name, asNamespace(package)), package)
