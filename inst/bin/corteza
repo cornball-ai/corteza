@@ -49,6 +49,7 @@ parse_args <- function() {
     list = FALSE,
     dry_run = config$dry_run,  # Dry-run mode
     context_edit = NULL,
+    initial_context = NULL,
     trace = isTRUE(config$trace) || isTRUE(getOption("corteza.trace", FALSE)),
     web_search = config$web_search,  # Provider-native search (NULL = default on)
     # The config keys a flag on this command line set; /clear keeps
@@ -91,6 +92,10 @@ parse_args <- function() {
       opts$dry_run <- TRUE
       opts$config_set <- union(opts$config_set, "dry_run")
       i <- i + 1
+    } else if (arg == "--initial-context") {
+      if (i == length(args)) stop("--initial-context requires text")
+      opts$initial_context <- args[i + 1]
+      i <- i + 2
     } else if (arg == "--context-edit") {
       opts$context_edit <- TRUE
       i <- i + 1
@@ -124,6 +129,7 @@ Options:
                   Example: --tools core or --tools file,git,code
   --dry-run       Preview tool calls without executing
   --context-edit  Enable conversation context editing for this session
+  --initial-context TEXT  Include this context with your first message
   --trace         Print structured tool-call events to stderr
   --web-search    Provider-native web search, on by default for hosted providers
   --no-web-search Disable provider-native web search (e.g. to rely on the Tavily tool)
@@ -201,6 +207,20 @@ answer the question at start, send /trust yes, or list the directory under
 # by the terminal itself.
 cli_read_line <- function(prompt_str = "> ") {
   corteza:::read_prompt_input(prompt_str, use_readline = FALSE)
+}
+
+# Only the attended terminal sends OSC reports. ACP stdout is a protocol stream.
+herdr_status <- function(state) {
+  if (identical(Sys.getenv("TERM_PROGRAM"), "herdr") && isatty(stderr())) {
+    cat("\033]7501;state=", state, ":app=corteza\033\\", sep = "", file = stderr())
+    flush(stderr())
+  }
+}
+
+cli_approval_line <- function(prompt_str) {
+  herdr_status("blocked")
+  on.exit(herdr_status("working"))
+  cli_read_line(prompt_str)
 }
 
 # CLI /help text. Injected into run_repl_loop via ctx$help_text so the
@@ -429,7 +449,7 @@ cli_approval_cb <- function(cwd) {
     )
     cat(paste(lines, collapse = "\n"), "\n")
 
-    response <- cli_read_line(sprintf("%sChoice: %s",
+    response <- cli_approval_line(sprintf("%sChoice: %s",
                                       color$yellow, color$reset))
     if (length(response) == 0) response <- ""
     response <- trimws(response)
@@ -808,7 +828,7 @@ run_agent <- function(opts) {
   # task_create's approval prompt routes through cli_read_line so stdin
   # reads work under the non-interactive Rscript launch.
   turn_session$task_approval_cb <- function() {
-    ans <- cli_read_line("Approve this plan? [y/n] ")
+    ans <- cli_approval_line("Approve this plan? [y/n] ")
     tolower(trimws(ans)) %in% c("", "y", "yes")
   }
 
@@ -853,7 +873,7 @@ run_agent <- function(opts) {
   ctx$cwd <- cwd
   ctx$provider <- provider
   ctx$model <- model
-  ctx$pending_r_context <- character(0)
+  ctx$pending_r_context <- as.character(opts$initial_context)
   ctx$last_assistant_response <- ""
   ctx$read_input <- function(p) cli_read_line(p)
   ctx$palette <- color
@@ -870,8 +890,13 @@ run_agent <- function(opts) {
   ctx$format_tools <- corteza:::chat_format_tools_list
   # IN-PROCESS turn: no tool_executor. This is the core unification --
   # one R process, one skill registry, one .subagent_registry.
-  ctx$turn_fn <- function(p, s) corteza::turn(p, s)
+  ctx$turn_fn <- function(p, s) {
+    herdr_status("working")
+    on.exit(herdr_status("idle"))
+    corteza::turn(p, s)
+  }
 
+  herdr_status("idle")
   corteza:::run_repl_loop(ctx)
 
   # Final save (ctx$disk_session$session, not the original local:
