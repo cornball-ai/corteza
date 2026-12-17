@@ -5,7 +5,8 @@ room_console <- function(bot, owner, editor_path, size, tty) {
     clean <- function(text) {
         text <- gsub("\r\n?", "\n", enc2utf8(text), perl = TRUE)
         text <- gsub("\t", "    ", text, fixed = TRUE)
-        gsub("(?!\n)[\\p{Cc}\\p{Bidi_Control}]", "", text, perl = TRUE)
+        bidi <- "\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069"
+        gsub(paste0("(?!\n)[\\p{Cc}", bidi, "]"), "", text, perl = TRUE)
     }
     handle <- sub("^@([^:]+):.*$", "\\1", bot)
     name <- paste0(toupper(substr(handle, 1L, 1L)), substring(handle, 2L))

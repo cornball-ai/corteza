@@ -602,12 +602,14 @@ bot_channel_info <- function(chat, room_id) {
 # this file used to reimplement by splitting a Matrix user id on its
 # colon.
 bot_msg_record <- function(m, addressed = FALSE) {
+    request <- if (is.list(m$raw) && is.list(m$raw$content))
+        m$raw$content[["ai.cornball.terminal_request"]]
     list(channel = m$channel, id = m$id, sender = m$sender, body = m$body,
          ts = m$ts,
          is_self = isTRUE(m$self), mentions = m$mentions,
          encrypted = isTRUE(m$encrypted), sender_verified = m$sender_verified,
-         terminal_request = if (is.list(m$raw) && is.list(m$raw$content))
-             m$raw$content[["ai.cornball.terminal_request"]],
+         terminal_request = if (.terminal_string(request) && nchar(request, type = "bytes") <= 128L)
+             request,
          addressed = isTRUE(addressed),
          # NULL on an ordinary message and on a transport that reports
          # no media. A picture arrives as its own message carrying one
@@ -2138,6 +2140,7 @@ bot_reset_session <- function(registry, key, cfg, sent_id, ack, conversation,
         # taken while the session is still its own (R/job-conversation.R).
         job_conversation_hold(old)
         .context_room_clear(old)
+        .terminal_close(old)
         rm(list = key, envir = registry)
     }
     s <- bot_get_or_create_session(registry, key, cfg, system = system,
@@ -3238,9 +3241,7 @@ bot_backfill_room <- function(chat, sessions, cfg, rid, msgs, ids, self_id,
     for (i in seq_along(msgs)) {
         if (observations[[i]]) next
         m <- msgs[[i]]
-        # Only ordinary messages carry a turn. chat_history() has
-        # already dropped the msgtypes the contract has no word for,
-        # so this is the notice/emote filter and nothing else.
+        # Only a verified operator echo can turn a notice into user input.
         terminal_notice <- identical(m$kind, "notice") && isTRUE(m$self) && isTRUE(m$encrypted) &&
             isTRUE(m$sender_verified) && is.list(m$raw) && is.list(m$raw$content) &&
             identical(m$sender, self_id) && .terminal_string(m$body) &&
@@ -3286,13 +3287,9 @@ bot_backfill_room <- function(chat, sessions, cfg, rid, msgs, ids, self_id,
         if (!is.null(session$private_thread) &&
             !.room_private_thread_sender(session$private_thread, m, self_id)) next
         is_self <- isTRUE(m$self)
-        if (terminal_notice) {
-            role <- "user"
-        } else if (is_self) {
-            role <- "assistant"
-        } else {
-            role <- "user"
-        }
+        role <- if (is_self && !terminal_notice) "assistant" else "user"
+        # The operator notice already labels the speaker. Do not add the
+        # sending bot's name to it as another attribution.
         content <- if (is_self) {
             body
         } else {

@@ -39,6 +39,17 @@ local({
         processx::process$new(file.path(R.home("bin"), "Rscript"),
             c("--vanilla", helper, "test", room), env = env, stdout = "|", stderr = "|")
     }
+    # Simulate a killed pane. Leave unrelated files in the same room alone.
+    previous <- "20260101T000000-aaaaaaaa"
+    queue <- file.path(root, "in", target)
+    view <- file.path(root, "out", target, previous)
+    dir.create(queue, mode = "0700")
+    dir.create(view, mode = "0700", recursive = TRUE)
+    stale <- file.path(queue, paste0(previous, "-00000001.json"))
+    other <- file.path(queue, "other.json")
+    for (p in c(stale, other, file.path(view, "history.json"))) {
+        corteza:::job_write_file(p, list(text = "old fixture"))
+    }
     first <- spawn()
     second <- spawn()
     first$wait(10000L)
@@ -47,6 +58,9 @@ local({
         stop("Concurrent enrollment failed: ", first$read_all_error(), second$read_all_error())
     }
     expect_identical(first$get_exit_status(), 0L)
+    expect_false(file.exists(stale))
+    expect_false(dir.exists(view))
+    expect_true(file.exists(other))
     expect_identical(second$get_exit_status(), 0L)
     expect_identical(trimws(first$read_all_output()), trimws(second$read_all_output()))
     mark <- file.path(root, "in", target, "pane.json")

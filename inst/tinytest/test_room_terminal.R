@@ -164,4 +164,24 @@ if (identical(Sys.info()[["sysname"]], "Linux")) local({
     expect_null(s$operator_terminal)
     expect_length(list.files(view), 0L)
     expect_identical(ns$job_read_file(file.path(to, "active.json"))$status, "closed")
+    members <- members[c(bot, owner)]
+    expect_identical(ns$.terminal_available(s, cfg, chat, m, bot)$status, "ready")
+    old <- s$operator_terminal$token
+    expect_identical(ns$.terminal_available(s, cfg, chat, m, bot)$status, "ready")
+    expect_false(file.exists(file.path(to, old, "history.json")))
+    s$operator_terminal$expires <- 0
+    expect_length(tick(), 0L)
+    expect_null(s$operator_terminal)
+    expect_identical(ns$.terminal_available(s, cfg, chat, m, bot)$status, "ready")
+    ns$job_write_file(file.path(from, paste0(s$operator_terminal$token, "-00000001.json")),
+                      list(token = s$operator_terminal$token, text = "only once"))
+    attempts <- 0L
+    patch("chat_send", function(...) {
+        attempts <<- attempts + 1L
+        stop("ambiguous response")
+    })
+    expect_length(tick(), 0L)
+    expect_length(tick(), 0L)
+    expect_equal(attempts, 1L)
+    expect_null(s$operator_terminal)
 })

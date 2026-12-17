@@ -94,11 +94,23 @@ geometry <- function() {
 main <- function() {
     mark <- file.path(from, "pane.json")
     instance <- digest::digest(list(Sys.time(), Sys.getpid(), tempfile()), algo = "md5")
-    on.exit(unlink(mark), add = TRUE)
     pulse <- function() ns$job_write_file(mark, list(bot = bot, owner = owner, room = room,
                                        instance = instance, host = host, session = id,
                                        pane = pane, pid = Sys.getpid()))
     if (!verify()) stop("Wrong tmux target.")
+    if (!ns$.terminal_path(from, TRUE) || !ns$.terminal_path(to, TRUE)) stop("Insecure room endpoint.")
+    # A killed pane may have missed on.exit. Only the verified replacement
+    # can publish a new instance. Clean its predecessor before the first pulse.
+    pattern <- "[0-9]{8}T[0-9]{6}-[0-9a-f]{8}"
+    old <- list.files(to, paste0("^", pattern, "$"))
+    packets <- list.files(from, paste0("^", pattern, "-[0-9]{8}[.]json$"))
+    for (previous in union(old, sub("-[0-9]{8}[.]json$", "", packets))) {
+        ns$.terminal_purge(to, previous, from)
+    }
+    on.exit({
+        if (ns$.terminal_path(mark) && identical(ns$job_read_file(mark)$instance, instance))
+            unlink(mark, expand = FALSE)
+    }, add = TRUE)
     dimensions <- geometry()
     ui <- room_console(bot, owner, file.path(ui_dir, "room-editor.bash"),
                        dimensions$size, dimensions$tty)

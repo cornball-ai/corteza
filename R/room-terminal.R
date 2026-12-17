@@ -102,11 +102,29 @@ bot_is_rc_command <- function(body) identical(trimws(body), "/rc")
     if (.terminal_path(view, TRUE)) {
         files <- list.files(view, "^(history|[0-9]{12})[.]json$", full.names = TRUE)
         unlink(files, expand = FALSE)
+        # Only remove an empty directory. Never recurse into unrecognised files.
+        if (nzchar(Sys.which("rmdir"))) {
+            system2("rmdir", shQuote(view), stdout = FALSE, stderr = FALSE)
+        }
     }
     if (!is.null(from) && .terminal_path(from, TRUE)) {
         pattern <- paste0("^", token, "-[0-9]{8}[.]json$")
         unlink(list.files(from, pattern, full.names = TRUE), expand = FALSE)
     }
+    invisible(NULL)
+}
+
+.terminal_close <- function(session) {
+    a <- session$operator_terminal
+    if (is.null(a)) return(invisible(NULL))
+    session$operator_terminal <- NULL
+    try({
+        .terminal_purge(a$to, a$token)
+        state <- file.path(a$to, "active.json")
+        if (.terminal_path(state) && identical(job_read_file(state)$token, a$token)) {
+            job_write_file(state, list(status = "closed", instance = a$instance))
+        }
+    }, silent = TRUE)
     invisible(NULL)
 }
 
@@ -218,14 +236,7 @@ bot_is_rc_command <- function(body) identical(trimws(body), "/rc")
             job_write_file(file.path(t$to, "active.json"), a)
             prompt
         }, error = function(e) {
-            s$operator_terminal <- NULL
-            try({
-                .terminal_purge(a$to, a$token)
-                state <- file.path(a$to, "active.json")
-                if (.terminal_path(state) && identical(job_read_file(state)$token, a$token)) {
-                    job_write_file(state, list(status = "closed", instance = a$instance))
-                }
-            }, silent = TRUE)
+            .terminal_close(s)
             NULL
         })
         if (!is.null(item)) input[[length(input) + 1L]] <- item

@@ -251,7 +251,10 @@ local({
     expect_identical(get(room, envir = reg), s)
     record <- ns$bot_conversation_begin(cfg, room, room,
                                         list(id = "$c", ts = 1))
+    s$operator_terminal <- list(to = root, token = ns$job_new_id(), instance = "fixture")
     fresh <- ns$bot_reset_session(reg, room, cfg, NULL, "ack", record)
+    expect_null(s$operator_terminal)
+    expect_null(fresh$operator_terminal)
     expect_false(identical(fresh, s))
     expect_identical(fresh$conversation_id, record$id)
     expect_identical(get(room, envir = reg), fresh)
